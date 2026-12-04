@@ -1018,9 +1018,11 @@ When a test is genuinely impractical, the fix still ships and the reason is reco
 
 ### 12. Present for approval
 
-**In `post` mode there is no approval gate.** Do the thread re-read and the report write below — both exist for correctness, not for the gate — then go straight to step 13. Do not ask "post it?", do not wait, and do not treat the absence of an answer as a reason to stop.
+**In `post` mode there is no approval gate.** Do the state and thread re-reads and the report write below — they exist for correctness, not for the gate — then go straight to step 13. Do not ask "post it?", do not wait, and do not treat the absence of an answer as a reason to stop.
 
 **Re-read the discussion thread before presenting.** The review ran for 45–90 minutes, so the author may have replied while it did — re-run the `issues/<number>/comments` read from step 3 and compare the timestamps with the context file. If a reply has answered an outstanding question or corrected a point, close or amend that finding in the report before presenting it. A review that arrives asking about something already answered on the PR spends the author's time and shows the conversation was never opened.
+
+**Re-read the pull request's state too: a review can outlive its PR.** The gate waits on a human, and that wait has no upper bound — a small PR can merge overnight while the report still reads as "waiting for post approval". Run `gh pr view <number> --repo <owner/repo> --json state,mergedAt,headRefOid` beside the thread read, and compare it with the head held in the context file. If the state is no longer `OPEN`, **stop at the gate**: post nothing, push nothing, and say plainly what happened. There is nothing left to approve; GitHub froze `headRefOid` at the merge and deleted the head branch, so a push now recreates a branch belonging to no pull request and strands the review's commits on it. Record the review with the verdict `not-posted`, and ask how to re-home the work — a follow-up PR from the same commit is usually the cheapest.
 
 **Write the full report contents as your actual response text** — copy the Markdown directly into what you say to the user. Do NOT summarize it. Do NOT just read it into a tool output block and describe it. The user reads the report inline.
 
@@ -1043,6 +1045,7 @@ Then ask: "Post it? Revise something? Don't post?" — and act on the answer:
 1. Every finding that was fixed inline (step 10/11) has been updated in the report body — not just the Bottom line. If a 🟡 finding was fixed, its text should now say ✅ (fixed) or be removed entirely. A report that still says "🟡 **X is broken**" in the body but shows 🟢 **APPROVE** in the Bottom line will confuse the PR author.
 2. The Bottom line verdict matches the remaining findings. If all 🟡/🔴 findings were fixed inline, the Bottom line should be 🟢 APPROVE and the body should contain no unresolved warnings.
 3. Nothing in the report asks a question the author has answered in the discussion thread since the report was assembled — re-check that thread, as step 12 does. The user's read of the report takes time too, and an author can reply in the meantime; amend the report body before posting.
+4. **The pull request is still open.** The gate waits on a human, so hours can pass between the assembly and the post. Re-run `gh pr view <number> --repo <owner/repo> --json state,mergedAt` and, if the state is no longer `OPEN`, stop and report instead of posting: a verdict on a merged PR contradicts the merge that already happened, and inline commits pushed now recreate the branch GitHub deleted at the merge.
 
 If there is a mismatch, fix the report body first, then post.
 
