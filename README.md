@@ -72,6 +72,7 @@ bash scripts/verify-skills.sh --mode dev
 | settings-system | Multi-tenant polymorphic settings system with agency-scoped records and global fallback chain |
 | single-task-responsibility | Recognize SRP violations in task implementation |
 | spatie-data-transfer-objects | Spatie Laravel Data transfer objects with TypeScript generation |
+| symlinked-worktrees | Create and set up symlinked Laravel git worktrees with `gaw` and `setup-worktree` — the default worktree path, not plain `git worktree add` |
 | tdd-laravel | Test-driven development with Pest PHP |
 | test-gate | The gate before any production code write — a behaviour change needs a red test first; a refactor needs green plus coverage first |
 | troubleshooting | General troubleshooting diagnostic router |
