@@ -110,7 +110,7 @@ Extract the PR number and optional owner/repo from:
 
 If the owner/repo cannot be determined from the task or the git remote, ask the user before proceeding.
 
-### 1.5. Resolve the PR, then verify it targets master (hard gate)
+### 1.5. Resolve the PR, then verify its base (hard gate)
 
 Fetch the PR's branches **before** any workspace decision. Step 2's "already on the PR branch" check compares the current branch against `headRefName`, so fetching it later makes that check impossible to evaluate — that ordering bug is why an already-checked-out PR branch gets missed.
 
@@ -142,19 +142,56 @@ none. Substituting the current tip for a recorded sha would review a commit nobo
 caller's sha is never silently upgraded. If `state` is not `OPEN`, say so and confirm the user still
 wants a review.
 
-**Now the target-branch gate. Do not skip it.**
+**Now the base gate. Do not skip it.**
 
-**If `PR_BASE` is not `master`:**
+`master` is not the only correct base, and a gate that assumes it is rejects the arrangement a project may have asked for. The sibling `creating-pull-requests` skill already names three valid bases — `master`, the project's `saga/*` branch when it assembles one feature across several PRs, and a parent branch in a stack — so a review that accepts only `master` disagrees with the workflow that produced the PR. Resolve the base **before** asking the user anything, because whether there is a question at all depends on the answer.
+
+| `PR_BASE` is… | Means | What to do |
+|---|---|---|
+| `master` | the default base | proceed to step 2 |
+| `saga/*` | the project assembles one feature across several PRs; ticket PRs target the saga, never `master` | proceed, and quote the project's rule |
+| named in the repository's own guidance | the project documents this base | proceed, and quote what you found |
+| the head branch of another open PR | a stack; this PR layers on that one | proceed, and name the parent PR |
+| anything else — `develop`, `staging`, a mistyped ticket branch, an unexplained branch | mis-aimed, or at least unexplained | stop and ask (below) |
+
+**Resolve it in that order, and only ask when every rung has failed.** Each rung is one cheap test, so a correct non-`master` base is confirmed in seconds and nobody is interrupted for it.
+
+```bash
+# Fill in from step 1.5: this is its own shell, so nothing set earlier is here.
+REPO='<owner/repo>'
+PR_BASE='<PR_BASE>'
+
+# 1. master: the default, nothing to explain
+case "$PR_BASE" in master) echo "base-ok: master" ;; esac
+
+# 2. a saga branch: the project assembles one feature across several PRs
+case "$PR_BASE" in saga/*) echo "base-ok: $PR_BASE is the project's saga branch" ;; esac
+
+# 3. any base the repository's own guidance names — the project's published rule, quoted
+HITS=$(grep -rIl --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.git \
+  --exclude-dir=public --exclude-dir=storage \
+  -e "$PR_BASE" \
+  AGENTS.md CLAUDE.md CONTRIBUTING.md CONTRIBUTING/ .ai docs 2>/dev/null | head -5)
+[ -n "$HITS" ] && printf 'base-ok: %s is named by the project in %s\n' "$PR_BASE" "$(paste -sd, - <<<"$HITS")"
+
+# 4. a stack: the base is another pull request's head branch
+gh pr list --repo "$REPO" --head "$PR_BASE" --state open --json number,title \
+  --jq '.[] | "base-ok: stacked on PR #\(.number) \(.title)"'
+```
+
+A base confirmed by rung 1 to 4 is correct: **record it, with the evidence that confirmed it, in the context file and in the report** — `Base: saga/126-partner-feeds — .ai/guidelines/branch-merges.md`, or `Base: feat/x (stacked, PR #151)`. A project that documents a saga branch is not a project whose PRs are aimed wrongly, and the review has no business interrupting anybody over a base the repository itself asks for.
+
+**Carry `PR_BASE` into steps 2a and 2.5.** The conflict probe merges **the base**, not `origin/master`, and the reviewed diff is measured from the merge base with it: a saga ticket PR merges `master` into the *saga*, never into the ticket, so probing against `origin/master` would answer a question nobody asked and report a conflict the author was right not to have. Everything downstream reads `PR_BASE` for that reason, and nothing below names `master` directly.
+
+**If no rung confirmed the base:**
 
 1. Check whether the user explicitly mentioned the non-master target in their request (e.g., "review PR #123 which targets develop").
 2. **If the user did NOT explicitly mention it:** Stop immediately. Report:
-   > ⚠️ **PR #<number> targets `<PR_BASE>`, not `master`.** This PR appears to be aimed at the wrong branch. Aborting review to avoid wasted effort. Please verify with the PR author.
-   Do **not** proceed with the review. Do **not** merge master. Do **not** run any review steps.
+   > ⚠️ **PR #<number> targets `<PR_BASE>`, not `master`.** Nothing in the project's own guidance names that base, and it is not another open PR's head, so this PR may be aimed at the wrong branch. Aborting review to avoid wasted effort. Please verify with the PR author.
+   Do **not** proceed with the review. Do **not** merge the base. Do **not** run any review steps.
 3. **If the user DID explicitly mention it:** Continue, but note the non-master target in the context file and in your final report.
 
-**If `PR_BASE` is `master`:** proceed to step 2.
-
-Running this before the workspace questions means a mis-targeted PR is rejected without ever asking the user where to work.
+Running this before the workspace questions means a mis-targeted PR is rejected without ever asking the user where to work — and a correctly targeted one is not rejected at all, which is the point of looking before asking.
 
 ### 2. Choose the review workspace (current directory first)
 
@@ -303,22 +340,27 @@ Step 16 re-checks the branch before any later read, for the same reason this ste
 
 This makes a wrong workspace visible immediately instead of surfacing 40 minutes later as bogus findings. If the announced line disagrees with the PR, stop and fix it before step 2a.
 
-### 2a. Merge master into the PR branch (conflict check)
+### 2a. Merge the base branch into the PR branch (conflict check)
 
-Before reviewing, confirm the branch still integrates with master. This catches merge conflicts early and confirms the branch merges cleanly. The merge itself is then discarded (below), because it is a probe, not a change to the PR.
+Before reviewing, confirm the branch still integrates with **its base** — `master`, the project's `saga/*` branch, or a parent branch in a stack, whichever step 1.5 resolved. This catches merge conflicts early and confirms the branch merges cleanly. The merge itself is then discarded (below), because it is a probe, not a change to the PR.
 
-**Fetch latest master:**
+The base is the branch the PR will merge into, and that is the only branch its conflicts can cost anybody anything. A saga ticket branch merges `master` into the **saga**; probing the ticket against `origin/master` would report conflicts in the very files the saga is changing, which the ticket is right not to have.
+
+**Fetch the latest base branch:**
 
 ```bash
 cd "${WORKTREE_PATH:-$PWD}"   # post mode sets no WORKTREE_PATH: the process cwd is the worktree
-git fetch origin master
+PR_BASE='<PR_BASE>'           # its own shell: the fetch names the base
+[ "$PR_BASE" = master ] || [ -n "$PR_BASE" ] || { echo "PR_BASE is empty — step 1.5 resolves it before this step" >&2; exit 2; }
+git fetch origin "$PR_BASE"
 ```
 
-**Merge master into the PR branch:**
+**Merge the base into the PR branch:**
 
 ```bash
 # Fill these in from step 1.5: this is its own shell, so nothing set earlier is here.
 PR_HEAD='<PR_HEAD>'
+PR_BASE='<PR_BASE>'
 PR_HEAD_SHA='<PR_HEAD_SHA>'
 
 # The remote-tracking ref the reset below needs, asserted first: a worktree added at a sha has no
@@ -338,7 +380,7 @@ git rev-parse --verify --quiet "refs/remotes/origin/$PR_HEAD" >/dev/null || {
   printf 'preflight failed at head_ref: expected refs/remotes/origin/%s, actual none in %s\n' "$PR_HEAD" "$PWD" >&2
   exit 3
 }
-git merge origin/master --no-edit 2>&1
+git merge origin/"$PR_BASE" --no-edit 2>&1
 MERGE_EXIT=$?
 ```
 
@@ -352,14 +394,14 @@ MERGE_EXIT=$?
 
 **The merge is a conflict probe, not a change to the PR — drop it before you commit anything.**
 
-This step answers one question: does the branch integrate with master? It is answered the moment the merge succeeds, and the merge commit then has no further job. Leaving it in place is what makes the later pushes awkward: every commit the review makes sits on top of a commit the remote has never seen, and the tempting fix is to rebase your work onto the PR head to get rid of it. **Never do that** — rebase is forbidden (`guide.md`, Hard constraints). Reset instead, and do it now, while nothing of yours is committed:
+This step answers one question: does the branch integrate with its base? It is answered the moment the merge succeeds, and the merge commit then has no further job. Leaving it in place is what makes the later pushes awkward: every commit the review makes sits on top of a commit the remote has never seen, and the tempting fix is to rebase your work onto the PR head to get rid of it. **Never do that** — rebase is forbidden (`guide.md`, Hard constraints). Reset instead, and do it now, while nothing of yours is committed:
 
 ```bash
 PR_HEAD='<PR_HEAD>'   # its own shell: the reset needs the branch named again
 git reset --hard origin/"$PR_HEAD"
 ```
 
-The branch is exactly the author's head again, every commit this review makes lands on it directly, and each push is a plain fast-forward. What this step contributes is the finding — "master merges cleanly" — which belongs in the context file and the report, not a commit.
+The branch is exactly the author's head again, every commit this review makes lands on it directly, and each push is a plain fast-forward. What this step contributes is the finding — "`<PR_BASE>` merges cleanly" — which belongs in the context file and the report, not a commit.
 
 Do not skip the reset and push the merge commit instead "because it is a fast-forward anyway". It would be one, but it puts a merge into the PR's history that the author did not make, and the next agent reading the branch cannot tell whose merges are whose.
 
@@ -367,11 +409,11 @@ Do not skip the reset and push the merge commit instead "because it is a fast-fo
 
 1. Abort the failed merge: `git merge --abort`
 2. Report to the user:
-   > ⚠️ **Merge conflicts detected** when merging `master` into `<headRefName>`. This means the PR branch is out of date with master.
+   > ⚠️ **Merge conflicts detected** when merging `<PR_BASE>` into `<headRefName>`. This means the PR branch is out of date with its base branch.
    >
    > How would you like to proceed?
    > 1. **Fix the conflicts now** — I'll resolve them and commit, then continue with the review.
-   > 2. **Hand back to the PR author** — ask them to merge master themselves before the review.
+   > 2. **Hand back to the PR author** — ask them to merge `<PR_BASE>` themselves before the review.
    > 3. **Abort the review** — stop here.
 3. **Wait for the user's decision** before doing anything else.
 
@@ -555,7 +597,8 @@ fi
 **The review target is the resulting HEAD — the complete PR as it will merge.** HEAD now contains the author's commits *plus* any pre-review auto-fix commits just pushed. That whole entity is what gets accepted into master, so it is what the reviewers judge: never scope a review to the author's original commit, and never to a SHA resolved before this step. In the worktree the reviewed diff is everything from the merge base:
 
 ```bash
-git diff $(git merge-base HEAD origin/master)..HEAD --stat
+PR_BASE='<PR_BASE>'   # its own shell: the diff is measured against the PR's base, not master
+git diff $(git merge-base HEAD origin/"$PR_BASE")..HEAD --stat
 ```
 
 #### Post mode: run it, then discard every rewrite
