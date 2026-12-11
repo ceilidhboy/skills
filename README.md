@@ -62,6 +62,8 @@ bash scripts/verify-skills.sh --mode dev
 | html-output | Generate self-contained HTML documents with inline SVG diagrams, grids, and colour styling. Use when visual presentation benefits understanding |
 | inertia-react-conventions | Inertia.js v2 React component architecture and project conventions |
 | javascript-typescript-conventions | JS/TS coding conventions and best practices |
+| long-running-services | Use when a daemon needs a home: unit, paths, stop control. |
+| missing-prerequisites | Use when required input is missing: stop, don't improvise. |
 | monthly-report-generator | Generate monthly development reports for clients from git history, PRs, and ADRs — HTML for web, Markdown for email, optional wiki publishing |
 | pest-testing-conventions | Pest 4 PHP testing conventions, workflows, and troubleshooting |
 | pr-review | Orchestrated PR reviews — runs reviewer + oracle sub-agents directly, consolidates findings into a structured report, and asks for approval before posting (the former pi-pr-reviewer package has been retired; this skill is the replacement). Supporting files: `children.md` (the per-leg prompts), `guide.md`, `standards.md` — the severity table and 14 finding labels that fix how every finding is graded and tagged — and `GLOSSARY.md`, which fixes the vocabulary (leg, finding, verdict, split) and names the words not to use for each. The repo's `GLOSSARY-MAP.md` lists which skills have a glossary |
@@ -75,6 +77,8 @@ bash scripts/verify-skills.sh --mode dev
 | symlinked-worktrees | Create and set up symlinked Laravel git worktrees with `gaw` and `setup-worktree` — the default worktree path, not plain `git worktree add` |
 | tdd-laravel | Test-driven development with Pest PHP |
 | test-gate | The gate before any production code write — a behaviour change needs a red test first; a refactor needs green plus coverage first |
+| testing-embedded-bash | Test the shell a prompt skill embeds: extract and drive. |
+| third-party-cli-onboarding | Use when installing a vendor CLI and logging it in headless. |
 | troubleshooting | General troubleshooting diagnostic router |
 | troubleshooting-backend | Laravel/PHP backend error troubleshooting |
 | troubleshooting-frontend | TypeScript/React frontend error troubleshooting |
