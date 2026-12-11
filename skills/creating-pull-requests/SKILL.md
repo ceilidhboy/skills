@@ -2,8 +2,8 @@
 name: creating-pull-requests
 description: Company pull request workflow and branch policy. Use when user says "create a PR", "make a pull request", "open a PR", or when managing GitHub pull requests for company projects.
 author: Mike Scott
-version: '1.3.0'
-updated: '2026-11-24'
+version: '1.4.0'
+updated: '2026-12-11'
 ---
 
 # Creating Pull Requests
@@ -139,6 +139,17 @@ first, because its rules override this one.
 - Testing notes (what was tested, how)
 - Links to related ADRs if applicable
 
+### Close the ticket when the work merges
+
+The tracker is the only record of what is finished. A ticket left open after its pull request merges blocks its dependents and sends the next session to implement finished work a second time.
+
+- **Write `Closes #<n>` in the pull request body.** GitHub closes automatically on `Closes`, `Fixes` and `Resolves` only. "Implements #<n>" and "Part of #<n>" create a cross-reference and nothing more, so the ticket stays open and reads as outstanding work.
+- **Read the ticket's state back after the merge.** A merge is not proof the tracker moved: `gh issue view <n> --json state,closedAt`. Close it by hand when the keyword was missed.
+- **Post the comment, then close.** Name the pull request, the commit and the evidence that each acceptance criterion is met. On an already-closed ticket `gh issue close --comment` drops the comment and still exits 0, so closing first loses the reason.
+- **Closing is bookkeeping, not a push.** `gh issue close` needs no approval and is reversible; it is the other half of the ticket.
+- **A ticket whose work already sits on the default branch needs verifying, not rebuilding.** Prove it against each acceptance criterion with real test output, close it citing the pull request, and report that. Never re-implement merged work because the ticket looked open.
+- **Check the dependents.** A closed blocker that was holding other tickets open is worth one line in the report, because that is the real consequence of stale bookkeeping.
+
 ## Comment voice and attribution
 
 ### First, check which identity is acting
@@ -181,4 +192,6 @@ Rules that hold either way:
 | PR into `develop` | Adds unnecessary process to a sandbox | Merge directly into `develop` |
 | Including multiple features in one PR | Hard to review, hard to roll back | One feature per PR |
 | Closing a PR without a comment | The reason is lost, and it looks arbitrary later | Comment why, and where the work went instead |
+| Leaving a ticket open after its pull request merges | The tracker says the work is unfinished: the next session re-implements it, and its dependents stay blocked | `Closes #<n>` in the PR body, then verify `gh issue view <n> --json state` and close by hand if needed |
+| "Implements #<n>" or "Part of #<n>" in the PR body, expecting a close | Only `Closes`/`Fixes`/`Resolves` auto-close; these make a cross-reference and nothing more | Use `Closes #<n>` |
 | First-person comment posting as the operator, with no attribution | Reads as the operator confessing the agent's mistake | Neutral voice, or an attribution note and a `coding agent` signature. Not needed when posting as a GitHub App |
