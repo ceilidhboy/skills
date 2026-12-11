@@ -1,0 +1,206 @@
+---
+name: long-running-services
+description: "Use when a daemon needs a home: unit, paths, stop control."
+version: 1.1.0
+author: Hermes Agent
+license: MIT
+platforms: [linux]
+metadata:
+  hermes:
+    tags: [systemd, daemon, service, systemd-user, operations, deployment]
+---
+
+# Long-Running Services
+
+## When to Use
+
+A process that outlives one run and supervises children of its own: a dispatcher, a queue
+worker pool, a watcher that spawns and waits. Also when asked "where should this run?",
+"which profile owns it?", "where do its logs go?" or "how do I stop it without killing the
+work in flight?".
+
+Not this skill: a check that runs and exits on a schedule — that is a Hermes cron job, see
+`hermes-cron-jobs`. The boundary is in step 1 below.
+
+## Procedure
+
+### 1. Rule out a scheduler before designing a unit
+
+A scheduled job is the answer only if the process **finishes inside its own interval and needs
+nothing from the previous run**.
+
+- Hermes cron is a loop **inside the gateway**, and a `--no-agent` script occupies a cron
+  worker for its entire runtime. A job whose runtime can exceed its interval therefore
+  overlaps itself and blocks other jobs; that is a service, not a job.
+- Anything that must **survive a gateway restart** must live outside the gateway. Gateway
+  restarts happen on every update and config change, and `KillMode=mixed` takes the children
+  with it.
+- A job whose work is event- or capacity-driven ("dispatch when a slot frees") cannot be
+  expressed as "every N minutes" at all.
+
+### 2. Check who can supervise at boot
+
+```sh
+loginctl show-user "$USER" | grep Linger        # must be Linger=yes
+systemctl --user list-unit-files --no-pager
+ls ~/.config/systemd/user/
+```
+
+`Linger=yes` is what makes a user unit start at boot **without anyone logging in**. Without
+it, `WantedBy=default.target` is true only for as long as a session exists. `systemctl --user`
+needs no root; never escalate a user unit to a system unit just to get boot start.
+
+### 3. Copy the closest existing unit rather than writing from scratch
+
+```sh
+cat ~/.config/systemd/user/hermes-gateway.service
+```
+
+Take from it, deliberately: `Type=simple`, `Restart=always`, `RestartSec`, the explicit `PATH`,
+`WorkingDirectory`, `StandardOutput=journal`, and `[Install] WantedBy=default.target`.
+
+**Decide the restart bound by what the service is for — the gateway's answer is not universal.**
+`StartLimitIntervalSec=0` never gives up, which is right for a service that must always be
+available (the gateway) and wrong for one that drains work: an unbounded crash loop spins the
+box that is also running its children, and nothing tells you it is doing so. For a
+work-draining service bound it instead — `RestartSec=15`, `StartLimitIntervalSec=300`,
+`StartLimitBurst=10` — so a deterministic crash lands in `failed` after ten attempts in five
+minutes, a state `systemctl --user status` shows. The bound is only worth having if something
+watches `failed`; if nothing does, say so rather than assuming the bound is the alarm.
+
+**`KillMode=mixed` is a precondition for the drain in step 7, not an optional extra.** The
+default `control-group` sends SIGTERM to *every* process in the cgroup, so the moment
+`systemctl stop` arrives the children die and no graceful stop is possible. `mixed` signals only
+the main process and leaves children to finish.
+
+### 4. Decide whether the service belongs to a profile at all
+
+A process that spawns subprocesses and writes its own SQLite needs nothing from a profile. Keep it **profile-free** — no `HERMES_HOME`, no
+dependency on the gateway — and name the unit after the work (`pr-queue.service`), not after
+Hermes, so the boundary stays visible.
+
+**Say what stays shared.** Profile-free removes the gateway from the lifecycle; it removes no
+state. A service that spawns `pi` uses the same `~/.pi/agent` as interactive sessions, so an
+extension, agent or model added for interactive work silently joins every dispatched run. That
+is parity, usually what you want — but record it, because the other reading (that dispatched
+runs are isolated) is the one people assume and act on.
+
+Reporting is the separate half: one cron job in **the profile that owns the messaging
+channel** reads the service's state and speaks. Check that profile can actually deliver
+before choosing it:
+
+```sh
+grep -A6 '^platforms:' ~/.hermes/config.yaml          # home_channel present?
+grep -n '^platforms:' ~/.hermes/profiles/<name>/config.yaml   # absent = no delivery
+hermes -p <profile> cron status
+```
+
+A profile with no `home_channel` cannot be the reporting home, however good its skills are;
+the credentials a service needs may also live in only one profile's home, so prefer the
+absolute path to a wrapper script over inheriting a profile's environment.
+
+### 5. Set PATH explicitly — units get no login shell
+
+Nothing sources `~/.bashrc`. Copy the PATH line from a working unit and **verify the binary
+resolves under it** before trusting the unit:
+
+```sh
+env -i PATH="<the unit's PATH>" command -v <binary>
+```
+
+Two traps that bite silently: the system `node` may be older than what a tool under
+`~/.hermes/tools/` needs (the tool then crashes on startup with a syntax error in its own
+bundle, which reads as "the service is broken"), and `~/.local/bin` may be missing from the
+default unit PATH.
+
+### 6. Place the state, the traces and the scratch separately
+
+| What | Where | Why |
+|---|---|---|
+| lifecycle, restarts, errors | journald (`StandardOutput=journal`) | already rotating; `journalctl --user -u <unit>` correlates with crash and restart |
+| database and per-run traces | XDG state: `~/.local/state/<name>/` | survives reboot and logout; keep it out of the repo |
+| worktrees, artefacts, sockets | `$XDG_RUNTIME_DIR/<name>/` | wiped at logout/reboot, which is correct for scratch |
+| the code | the repo clone | never write runtime state into it |
+
+Check journald is persistent before relying on it: **no `/var/log/journal` means volatile
+storage**, and every log line dies at reboot — the wrong choice for an unattended multi-day
+run whose output you will want to audit afterwards.
+
+**Per-run traces need a retention rule decided before they accumulate.** They are large (a
+review's event stream is megabytes, not kilobytes), so cap them by **size**, not by age: an age
+rule deletes the window a slow burndown is still working through. Prune oldest-first, and only
+traces whose work is **terminal and successful** — a running trace is live and a queued one is
+about to matter, so either being pruned for being old destroys the evidence. Keep failed traces
+until a human removes them. Have the database row store the trace's path: a pruned trace then
+reads as pruned rather than missing, which is what makes a wrong prune diagnosable.
+
+### 7. Make SIGTERM drain, not kill
+
+`systemctl --user stop` is the ordinary stop, so it must be the *polite* one:
+
+- The supervisor traps SIGTERM, stops claiming new work, waits for in-flight children, exits.
+- Set `TimeoutStopSec` **longer than the hard cap on one unit of work**, not its typical
+  runtime. A review that usually takes 17–25 minutes and is abandoned at 45 needs 3600s; sizing
+the timeout to the usual 1800s SIGKILLs a legitimate run mid-drain, which is the exact failure
+the drain exists to prevent.
+- `KillMode=mixed` is required for any of this to happen (step 3).
+- A hard kill stays available as the emergency lever, and is expected to lose work.
+
+The mechanism behind this rule: anything with a lease-and-retry scheme charges an **attempt**
+when an in-flight row is abandoned, and attempts are usually capped — so repeated hard stops
+do not merely lose a run, they strand entries permanently in a `failed` state that then needs
+a human. Prefer the drain.
+
+Give the operator a second lever that does not touch running children: a **pause flag** the
+supervisor reads each loop (a row in its own database), so "stop taking new work" is
+instantaneous and survives the process being killed. Do not reach for a global agent pause
+(`hermes pause`) as the service's stop — it stops the whole agent, not the burndown.
+
+**Seed the pause flag at install, and never re-seed it.** A first install that starts burning a
+backlog before anyone has watched a single unit of work is the wrong first run; a service that
+demands arming after every reboot is the wrong steady state. Seed it to paused, clear it once
+with the service's own resume command, and let it persist across reboots from then on.
+
+### 8. Guard memory in software, not with `MemoryMax`
+
+A cgroup cap OOM-kills the **whole unit**, in-flight children included, and a per-process cap
+cannot see children that live in another cgroup (container runs). Instead have the supervisor
+refuse to claim new work when `MemAvailable` drops below a floor measured on this box — the
+same guard a capacity measurement uses — so the service degrades to idle rather than dying
+mid-work. Leave `MemoryMax` off unless the entire unit dying is the acceptable outcome.
+
+**Derive the floor, never pick it.** The threshold must exceed one unit of work's footprint
+*plus* the OS working set, or it admits a claim onto a box that is already swapping: a review
+tree measured at 1.4–1.9 GB on a box whose measured `MemAvailable` floor at N=3 was 2.4 GB sets
+the guard at 2 GB, while the 700 MB a measurement script aborts a level at would not. `MemoryHigh`
+is a reasonable belt alongside it — soft pressure reclaims and throttles where a hard cap kills
+every child at once — but it never replaces the claiming guard, which is what stops the *next*
+claim from tipping the box.
+
+### 9. Enable, then prove it
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now <unit>
+systemctl --user status <unit>
+journalctl --user -u <unit> -n 50 --no-pager
+systemctl --user restart <unit>      # proves Restart= and the stop path, not just the start
+```
+
+Proving boot start needs the `Linger` check from step 2, not a reboot: `Linger=yes` plus
+`enabled` plus `WantedBy=default.target` is the whole mechanism.
+
+## Pitfalls
+
+- **A user unit that writes root-owned files wedges itself.** Run the service as the user,
+  never as root, and check ownership of anything it writes the first time it fails to start.
+- **`Restart=always` without `StartLimitIntervalSec=0`** gives up quietly after a few crashes
+  and leaves nothing running; the unit looks merely "inactive".
+- **Do not put the service in the gateway's cgroup** to inherit its environment. It then dies
+  on every gateway restart, and the failure looks like the service crashing.
+- **`XDG_RUNTIME_DIR` is not durable.** Anything that must be read after a reboot belongs in
+  XDG state; a worktree or socket in the runtime dir is *supposed* to vanish.
+- **A long job on a short cron schedule is the recurring version of the same mistake.** If a
+  run can outlast its interval, the design is a service with an internal loop.
+- **Name the unit after the work it does.** `hermes-*` implies the gateway owns it, which is
+  exactly the coupling steps 1 and 4 exist to avoid.
