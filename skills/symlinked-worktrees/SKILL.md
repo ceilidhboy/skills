@@ -15,16 +15,22 @@ updated: '2026-12-03'
 This skill decides **how** a worktree is created, not **whether** one is
 needed. Do not create a worktree just because this skill is loaded.
 
-Use `gaw` for every worktree creation. `gaw` creates the worktree and runs
-`setup-worktree`, which shares `vendor/` and `node_modules/` with a peer
-worktree by hardlink. Do not use plain `git worktree add`.
+Use `gaw` for every worktree creation **in a bare-bundle checkout** (one with `.bare`). `gaw`
+creates the worktree and runs `setup-worktree`, which shares `vendor/` and `node_modules/` with a
+peer worktree by hardlink. Do not use plain `git worktree add` there.
+
+In a plain clone with no `.bare` (a repository whose docs describe an ignored `.worktrees/`
+directory, say), `gaw` has nothing to set up: follow the repository's own layout and create the
+worktree with `git worktree add .worktrees/<name> -b <type>/<slug> origin/<default-branch>` from
+the default branch. Repository docs outrank this skill.
 
 ## Default behaviour
 
 1. If the operator names a worktree, use it.
 2. If the current worktree can host the branch, use it. Do not create one.
-3. If a worktree is needed, run `gaw <path> [<branch>]`.
-4. If `gaw` is missing, or the checkout has no `.bare`, stop and ask.
+3. If a worktree is needed, run `gaw <path> [<branch>]` in a bare-bundle checkout; in a plain
+   clone use `git worktree add` per the repository's documented layout.
+4. If `gaw` is missing, or a bare-bundle checkout has no `.bare`, stop and ask.
 
 ## Common commands
 
@@ -67,14 +73,14 @@ clear metadata for a worktree directory that is already gone.
 
 Stop and ask the operator when:
 
-- `gaw` or `setup-worktree` is not on `PATH`.
-- The checkout has no `.bare` directory.
+- `gaw` or `setup-worktree` is not on `PATH` in a bare-bundle checkout.
+- A bare-bundle checkout has no `.bare` directory.
 - The branch is already checked out in another worktree.
 - The target worktree is dirty or has an unfinished operation.
 - Dependency sharing fails and a full install would be needed.
 
 ## Do not
 
-- Do not call `git worktree add` directly.
+- Do not call `git worktree add` directly in a bare-bundle checkout.
 - Do not call `git worktree move`; the scripts do not support moving.
 - Do not edit the skills store or the linked skill from a worktree.
