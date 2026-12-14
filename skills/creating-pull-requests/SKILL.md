@@ -2,8 +2,8 @@
 name: creating-pull-requests
 description: Company pull request workflow and branch policy. Use when user says "create a PR", "make a pull request", "open a PR", or when managing GitHub pull requests for company projects.
 author: Mike Scott
-version: '1.4.0'
-updated: '2026-12-11'
+version: '1.5.0'
+updated: '2026-12-14'
 ---
 
 # Creating Pull Requests
@@ -149,6 +149,12 @@ The tracker is the only record of what is finished. A ticket left open after its
 - **Closing is bookkeeping, not a push.** `gh issue close` needs no approval and is reversible; it is the other half of the ticket.
 - **A ticket whose work already sits on the default branch needs verifying, not rebuilding.** Prove it against each acceptance criterion with real test output, close it citing the pull request, and report that. Never re-implement merged work because the ticket looked open.
 - **Check the dependents.** A closed blocker that was holding other tickets open is worth one line in the report, because that is the real consequence of stale bookkeeping.
+
+## Reporting PR state to the operator
+
+- **Qualify every PR with its repository — `owner/repo#N`, never a bare `#N`.** Across a fleet of repos a bare number is unactionable: the operator has to ask which project you meant, which is a wasted round trip and reads as sloppiness. The same holds for a list of PRs awaiting review.
+- **PR state is a call, not a memory.** Merges happen between turns, so a list compiled earlier in the session is stale by the time it is reported. Re-query immediately before saying anything: `gh pr view <n> --repo <owner>/<repo> --json state,mergedAt,mergeable`. When reporting that work has landed, verify the effect on the default branch too — a merge commit is not proof the files changed.
+- **A superseded PR is closed with a comment naming what replaced it** and why resolving the conflict was not worth it, so the next reader is not left reconstructing which of two overlapping PRs won.
 
 ## Comment voice and attribution
 
