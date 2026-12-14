@@ -1,9 +1,9 @@
 ---
 name: github-cli-workarounds
-description: Workarounds for shell escaping issues when using the GitHub CLI (`gh`) for creating issues, gists, and pull requests with content containing special characters like `$`, backticks, or quotes. Use when creating GitHub issues, gists, or pull requests where content contains `$variables`, backtick-enclosed code, or multi-line bodies that cause shell parsing errors.
+description: Use when writing gh bodies or reading issue blockers.
 author: Mike Scott
-version: '1.0.1'
-updated: '2026-08-18'
+version: '1.1.0'
+updated: '2026-12-14'
 ---
 
 # GitHub CLI Workarounds
@@ -102,7 +102,26 @@ rm -f "$body_file"
 
 **Rule of thumb:** Any time your body/description has more than one line, use `--body-file` with a heredoc. Never use `\n` in inline `--body` / `-F` arguments — it will appear literally on GitHub.
 
+## Field traps: issue dependencies are GraphQL-only
+
+`gh api repos/<owner>/<repo>/issues/<n>` does not carry dependencies. The REST issue object has no
+`blockedBy`, so a `--jq '[.blockedBy.nodes[] | select(.state=="OPEN")]'` over it returns `[]` —
+indistinguishable from "nothing blocks this" — while `.issue_dependencies_summary.blocked_by` on the
+same response reports `1`. Ask the GraphQL connection instead:
+
+```bash
+gh api graphql -f query='
+{ repository(owner:"<owner>", name:"<repo>") {
+    issue(number: <n>) { blockedBy(first: 10) { nodes { number state } } } } }' \
+  --jq '[.data.repository.issue.blockedBy.nodes[] | select(.state=="OPEN") | .number]'
+```
+
+- **A count and a list that disagree mean the list source is wrong, not the count.** Print both before believing either, and say which endpoint each came from.
+- **`gh issue view <n> --json blockedBy` returns the same connection, closed blockers included**, so filter on `state` rather than assuming the field arrived narrowed.
+- **An empty list is a claim.** Never report a ticket as unblocked, or a blocker as gone, from a field that the endpoint does not populate.
+
 ## When to Activate This Skill
 
 - Creating GitHub issues, gists, or pull requests where the content contains PHP code examples with `$variables`, backtick-enclosed code, or special characters
 - Any `gh` command where the body/description is longer than a single line or contains syntax examples
+- Reading issue dependencies, blockers, or a ticket's blocked state through `gh`
