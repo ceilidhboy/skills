@@ -24,6 +24,12 @@ directory, say), `gaw` has nothing to set up: follow the repository's own layout
 worktree with `git worktree add .worktrees/<name> -b <type>/<slug> origin/<default-branch>` from
 the default branch. Repository docs outrank this skill.
 
+If a plain clone does not ignore `.worktrees/`, a worktree created inside it shows as untracked in
+the main checkout — and the main checkout may hold another session's uncommitted work — so put the
+worktree outside the working tree instead (a sibling directory beside `src/`, such as
+`<repo>/.worktrees/<name>`). Cut the branch from `origin/<default-branch>`, never local `HEAD`: the
+main checkout can sit several commits behind `origin`.
+
 ## Default behaviour
 
 0. A repository's own documented convention — `AGENTS.md`, `docs/agents/*` — decides how worktrees
@@ -79,6 +85,14 @@ clear metadata for a worktree directory that is already gone.
 fast-forward the parent clone — `git -C <clone> pull --ff-only <remote> <default>` — and remove the
 now-merged local branch. A clone left on the pre-merge commit is the stale base the next session
 cuts from, and an abandoned `.worktrees/<slug>` makes the next `git branch -d` ambiguous.
+
+**When the clone refuses to fast-forward because a merged file is dirty, the edits are work, not
+litter**: export them (`git diff > /tmp/edits.diff`), apply that diff onto `origin/<default>` in a
+scratch worktree with `git apply --3way` (clean means they never conflicted with the merge), commit
+and open a PR for them; then in the main clone `git stash push -- <the dirty paths>`,
+`git merge --ff-only origin/<default>`, `git stash pop`, which re-applies the same diff over the new
+base. Never `reset --hard` or `checkout --` the dirty files — the edits are usually the next
+session's untracked lesson and survive only in that working tree.
 
 ## Stop conditions
 
