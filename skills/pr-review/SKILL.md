@@ -255,11 +255,17 @@ AT="$(git rev-parse HEAD)"
 DIRT="$(git status --porcelain)"
 [ -z "$DIRT" ] || fail clean "nothing modified, staged, untracked or deleted" "$DIRT"
 
-# 6. the dependencies are there. They are never installed here: provisioning is the caller's job
+# 6. the dependencies are there. They are never installed here: provisioning is the caller's job.
+#    composer.json declares PHP packages, and a Node lockfile declares frontend ones. A package.json
+#    with no lockfile — Laravel Mix scaffolding — declares no install, so it demands no node_modules/.
+NODE_DEPS=0
+for f in bun.lock bun.lockb package-lock.json yarn.lock pnpm-lock.yaml; do
+  if [ -f "$f" ]; then NODE_DEPS=1; break; fi
+done
 MISSING=""
 [ -f composer.json ] && [ ! -f vendor/autoload.php ] && MISSING="vendor/autoload.php"
-[ -f package.json ] && [ ! -d node_modules ] && MISSING="${MISSING:+$MISSING, }node_modules/"
-[ -z "$MISSING" ] || fail dependencies "vendor/autoload.php and node_modules/ where the project declares them" "missing $MISSING"
+[ "$NODE_DEPS" = 1 ] && [ ! -d node_modules ] && MISSING="${MISSING:+$MISSING, }node_modules/"
+[ -z "$MISSING" ] || fail dependencies "vendor/autoload.php where composer.json declares it, and node_modules/ where a Node lockfile declares it" "missing $MISSING"
 
 printf 'preflight ok: %s PR #%s, %s at %s, in %s — six assertions passed\n' \
   "$REPO" "$PR" "${ON:-detached}" "$HEAD_SHA" "$PWD"

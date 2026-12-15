@@ -7,7 +7,8 @@
 #   assertions   - each of the six post-mode assertions is broken on its own, and the run stops
 #                  with preflight.json naming that assertion, its expected value and its actual one
 #   order        - several broken conditions name the first in the documented order
-#   dependencies - a missing vendor/ or node_modules/ fails, and nothing is ever installed
+#   dependencies - a missing vendor/ fails, node_modules/ fails when a Node lockfile declares it, a
+#                  package.json with no lockfile demands neither, and nothing is ever installed
 #   artefact     - preflight.json lands in $XDG_RUNTIME_DIR/pr-review/<owner>-<repo>/<number>/,
 #                  mode 600, in a directory mode 700; an unset XDG_RUNTIME_DIR stops the run
 #                  without falling back to a temporary directory
@@ -88,6 +89,7 @@ fill() {
             -e "s|^PR_HEAD_SHA='<PR_HEAD_SHA>'|PR_HEAD_SHA='$sha'|" \
             -e "s|^CURRENT_BRANCH='<PR_HEAD>'|CURRENT_BRANCH='$branch'|" \
             -e "s|^PR=<number>|PR=7|" \
+            -e "s|^PR_BASE='<PR_BASE>'|PR_BASE='master'|" \
             -e 's|<owner>-<repo>|Owner-Repo|g' \
             -e 's|<number>|7|g' \
             <<<"$1")
@@ -105,8 +107,8 @@ fill() {
 # fixtures
 
 # A clone whose origin reads as github Owner/Repo, carrying a feat/x branch whose head commit declares
-# both dependency manifests, and the installed dependencies themselves — gitignored, so the tree is
-# still clean and `git status --porcelain` is empty.
+# both dependency manifests — composer.json and a Node package with its lockfile — and the installed
+# dependencies themselves, gitignored, so the tree is still clean and `git status --porcelain` is empty.
 fixture() { # dir
   local d="$1" up="$1/upstream" wt="$1/wt"
   mkdir -p "$up"
@@ -119,6 +121,7 @@ fixture() { # dir
   git -C "$up" checkout -qb feat/x
   printf '{}\n' > "$up/composer.json"
   printf '{}\n' > "$up/package.json"
+  printf '{}\n' > "$up/package-lock.json"
   git -C "$up" add -A && git -C "$up" commit -qm head
   git clone -q "$up" "$wt"
   git -C "$wt" remote set-url origin https://github.com/Owner/Repo.git
@@ -247,6 +250,28 @@ run_flight "$FX" "$RT"; rc=$?
 ck no_node_modules/exit "$rc" 3
 ck no_node_modules/assertion "$(field "$(artefact "$RT")" assertion)" dependencies
 ck no_node_modules/actual "$(field "$(artefact "$RT")" actual)" "missing node_modules/"
+rm -rf "$RT/pr-review"
+
+# A package.json with no lockfile — Laravel Mix scaffolding — declares no install: no node_modules/
+# is demanded, and the run passes on vendor/ alone.
+FX="$WORK/nolock"; fixture "$FX"
+rm -rf "$FX/wt/node_modules"
+git -C "$FX/wt" rm -q package-lock.json && git -C "$FX/wt" commit -qm nolock
+run_flight "$FX" "$RT"; rc=$?
+ck no_lockfile/exit "$rc" 0
+ck no_lockfile/no_artefact "$([ -e "$(artefact "$RT")" ] && echo present || echo absent)" absent
+ck no_lockfile/announces "$(grep -c 'preflight ok: Owner/Repo PR #7' "$WORK/stdout")" 1
+
+# Any Node lockfile declares the dependency, not npm's alone: bun.lock demands node_modules/ too.
+FX="$WORK/bunlock"; fixture "$FX"
+rm -rf "$FX/wt/node_modules"
+git -C "$FX/wt" rm -q package-lock.json
+printf '' > "$FX/wt/bun.lock"
+git -C "$FX/wt" add bun.lock && git -C "$FX/wt" commit -qm bunlock
+run_flight "$FX" "$RT"; rc=$?
+ck bun_lock/exit "$rc" 3
+ck bun_lock/assertion "$(field "$(artefact "$RT")" assertion)" dependencies
+ck bun_lock/actual "$(field "$(artefact "$RT")" actual)" "missing node_modules/"
 rm -rf "$RT/pr-review"
 
 echo
