@@ -66,7 +66,9 @@ box that is also running its children, and nothing tells you it is doing so. For
 work-draining service bound it instead — `RestartSec=15`, `StartLimitIntervalSec=300`,
 `StartLimitBurst=10` — so a deterministic crash lands in `failed` after ten attempts in five
 minutes, a state `systemctl --user status` shows. The bound is only worth having if something
-watches `failed`; if nothing does, say so rather than assuming the bound is the alarm.
+watches `failed`; if nothing does, say so rather than assuming the bound is the alarm. Put
+`StartLimitIntervalSec` and `StartLimitBurst` in `[Unit]`: that is where systemd 255 documents
+them, and the older `[Service]` placement is deprecated.
 
 **`KillMode=mixed` is a precondition for the drain in step 7, not an optional extra.** The
 default `control-group` sends SIGTERM to *every* process in the cgroup, so the moment
@@ -112,6 +114,30 @@ Two traps that bite silently: the system `node` may be older than what a tool un
 `~/.hermes/tools/` needs (the tool then crashes on startup with a syntax error in its own
 bundle, which reads as "the service is broken"), and `~/.local/bin` may be missing from the
 default unit PATH.
+
+**Enumerate every external command the service runs, and every one its children run.** Work the
+service performs on its own behalf — cloning, installing dependencies, calling a forge CLI — runs
+under the unit's `PATH` too, and a missing package manager there is the silent kind: installer
+tooling commonly warns and carries on, so the work is half-provisioned while the unit still reports
+`active`, and the failure surfaces later as a child's own preflight or a run with no dependencies.
+Check them together:
+
+```sh
+for command in <the commands the service and its children call>; do
+  printf '%s -> %s\n' "$command" \
+    "$(env -i PATH="<the unit's PATH>" command -v "$command" || echo MISSING)"
+done
+```
+
+A manager named by a repository's lockfile but absent here disables a whole class of work, and a
+repository that declares a frontend with no lockfile at all gets no install path from a lockfile-
+driven toolset — both are decisions to make before the service runs unattended, not after.
+
+**Make the consumer's own pre-flight agree with what provisioning installs.** An assertion that
+demands an installed dependency merely because a manifest exists (`package.json`, `composer.json`)
+blocks work that never declares an installable package set; key it on what declares one — a
+committed lockfile — so the check and the installer name the same artefact, and a scaffolding
+manifest demands nothing.
 
 ### 6. Place the state, the traces and the scratch separately
 
@@ -161,6 +187,16 @@ backlog before anyone has watched a single unit of work is the wrong first run; 
 demands arming after every reboot is the wrong steady state. Seed it to paused, clear it once
 with the service's own resume command, and let it persist across reboots from then on.
 
+**Add a signal as the third lever when one unit of work at a time needs watching.** `resume` opens
+the gate for the whole backlog and `pause` closes it; a **signal** — the semaphore operation, so
+`signal`, never "pulse" — opens it for a counted number of claims (default 1), and the supervisor
+closes the gate itself, through the same write `pause` makes, once the budget is spent and nothing
+is in flight. Spend the permit **inside the claim's own transaction**, not at the job's end: a job
+that fails and returns its item to the queue then leaves the gate closed with the item visible,
+waiting for another signal, which is what makes a signal useful for testing a fresh daemon. Keep
+the budget as a row on the run — absent means unlimited, so a `resume` during a signalled run can
+lift the cap by clearing it — and show the claims left in the status view.
+
 ### 8. Guard memory in software, not with `MemoryMax`
 
 A cgroup cap OOM-kills the **whole unit**, in-flight children included, and a per-process cap
@@ -180,6 +216,7 @@ claim from tipping the box.
 ### 9. Enable, then prove it
 
 ```sh
+systemd-analyze verify systemd/<unit>.service   # syntax, ExecStart executable, section placement
 systemctl --user daemon-reload
 systemctl --user enable --now <unit>
 systemctl --user status <unit>
@@ -187,11 +224,50 @@ journalctl --user -u <unit> -n 50 --no-pager
 systemctl --user restart <unit>      # proves Restart= and the stop path, not just the start
 ```
 
+**When the installed unit is a symlink into the repo, a restart does not load the edit.** Pulling
+the repo changes the file on disk, but systemd still holds the parsed definition from the last
+daemon-reload: `systemctl --user restart` prints "The unit file, source configuration file or
+drop-ins of <unit> changed on disk. Run 'systemctl --user daemon-reload' to reload units" (a
+warning only) and starts the process with the **old** `Environment=`/`ExecStart=`. Run
+`systemctl --user daemon-reload` before the restart, then confirm the new process really got the
+change by reading `/proc/<MainPID>/environ` and resolving a newly added command through that
+`PATH` — never trust the unit file's contents as proof the running process has them.
+
+**Prove the crash path with a kill, and read back the settings systemd actually loaded.**
+`systemctl --user kill -s KILL <unit>`, then check `systemctl --user show -p MainPID -p NRestarts`
+and the journal (`Main process exited, code=killed` then `Scheduled restart job, restart counter is
+at 1` next to the `RestartUSec` interval). A directive placed in the wrong section is accepted at
+daemon-reload and ignored at runtime, so read the effective values back:
+`systemctl --user show <unit> -p Restart -p RestartUSec -p KillMode -p TimeoutStopUSec -p MemoryHigh -p MemoryMax -p StartLimitIntervalUSec -p StartLimitBurst`,
+and for memory caps compare the cgroup's own `memory.high` / `memory.max` under
+`/sys/fs/cgroup<ControlGroup>/`.
+
+**`is-active` proves the process started, not that it works.** Read the first real tick's
+outcome — the journal line, the state row's outcome column, the first API call's result —
+before calling the install done. A supervisor can sit `active` while its first poll or import
+has failed, and that tick is the only place missing credentials surface; `status` shows none
+of it.
+
+**A credential wrapper written for children covers the children only.** A service that mints
+per-call credentials by putting a wrapper first on `PATH` for its spawned workers (`gh` ->
+`exec env GH_TOKEN="$(mint)" gh "$@"`) still resolves the bare binary for its own calls —
+import, posting, polling — unless the same wrapper directory is prepended to the supervisor's
+own `PATH`/environment at startup. Put it on both, and prove the supervisor's own call carries
+the minted credential, not only a child's. When the journal shows `gh auth login` advice, name
+which credential path the service was meant to use: that string is `gh`'s generic missing-token
+message, not an instruction to adopt personal credentials.
+
 Proving boot start needs the `Linger` check from step 2, not a reboot: `Linger=yes` plus
 `enabled` plus `WantedBy=default.target` is the whole mechanism.
 
 ## Pitfalls
 
+- **Do not lean on `%h`/`%U` specifiers inside `Environment=`, or hardcode `/run/user/<uid>`.**
+  A unit file's `Environment=` expands specifiers per the manual, but the same key set through
+  `systemd-run -p Environment=` does not, so a test through a transient property proves nothing;
+  use literal `/home/<user>/...` paths, matching the box's working units. `XDG_RUNTIME_DIR` is
+  supplied by the user manager to lingering user services — verify by reading
+  `/proc/<pid>/environ` of an existing unit rather than embedding a numeric UID.
 - **A user unit that writes root-owned files wedges itself.** Run the service as the user,
   never as root, and check ownership of anything it writes the first time it fails to start.
 - **`Restart=always` without `StartLimitIntervalSec=0`** gives up quietly after a few crashes
