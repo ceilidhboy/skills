@@ -6,8 +6,8 @@ description: >
   or when the operator mentions gaw, setup-worktree, worktrees, or symlinked
   worktrees.
 author: Mike Scott
-version: '1.0.0'
-updated: '2026-12-03'
+version: '1.1.0'
+updated: '2026-12-14'
 ---
 
 # Symlinked worktrees
@@ -26,6 +26,12 @@ the default branch. Repository docs outrank this skill.
 
 ## Default behaviour
 
+0. A repository's own documented convention — `AGENTS.md`, `docs/agents/*` — decides how worktrees
+   are made there and outranks this skill: skip the `gaw` steps when it says something else. **When
+   that convention sends you to plain `git worktree add`, cut the branch from the remote's default
+   branch explicitly** — `git worktree add .worktrees/<slug> -b <type>/<slug> origin/<default>` —
+   because the clone's own HEAD may be sitting on an older feature branch, and a branch cut without
+   a start point inherits it; the symptom is a pull request carrying another session's commits.
 1. If the operator names a worktree, use it.
 2. If the current worktree can host the branch, use it. Do not create one.
 3. If a worktree is needed, run `gaw <path> [<branch>]` in a bare-bundle checkout; in a plain
@@ -69,18 +75,25 @@ If git refuses because the worktree is dirty, stop and ask the operator.
 Do not use `--force` without approval. Use `git worktree prune` only to
 clear metadata for a worktree directory that is already gone.
 
+**After the pull request merges, close the loop in the same session**: remove the worktree, then
+fast-forward the parent clone — `git -C <clone> pull --ff-only <remote> <default>` — and remove the
+now-merged local branch. A clone left on the pre-merge commit is the stale base the next session
+cuts from, and an abandoned `.worktrees/<slug>` makes the next `git branch -d` ambiguous.
+
 ## Stop conditions
 
 Stop and ask the operator when:
 
 - `gaw` or `setup-worktree` is not on `PATH` in a bare-bundle checkout.
-- A bare-bundle checkout has no `.bare` directory.
+- A bare-bundle checkout has no `.bare` directory, and nothing in the repository says how a worktree
+  is made there.
 - The branch is already checked out in another worktree.
 - The target worktree is dirty or has an unfinished operation.
 - Dependency sharing fails and a full install would be needed.
 
 ## Do not
 
-- Do not call `git worktree add` directly in a bare-bundle checkout.
+- Do not call `git worktree add` directly in a bare-bundle checkout, except where rule 0 sends you
+  there.
 - Do not call `git worktree move`; the scripts do not support moving.
 - Do not edit the skills store or the linked skill from a worktree.

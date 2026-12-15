@@ -2,7 +2,7 @@
 name: creating-pull-requests
 description: Company pull request workflow and branch policy. Use when user says "create a PR", "make a pull request", "open a PR", or when managing GitHub pull requests for company projects.
 author: Mike Scott
-version: '1.5.0'
+version: '1.6.0'
 updated: '2026-12-14'
 ---
 
@@ -136,6 +136,7 @@ first, because its rules override this one.
 - **Base:** the branch you cut from and why (`Base: master`, or `Base: saga/126-partner-feeds — .ai/guidelines/branch-merges.md`, or `Base: feat/x (stacked, PR #151)`)
 - Summary of changes (what and why)
 - Key technical decisions
+- **Deliberate departures, named as such.** Where the ticket departs from its parent spec, or a review finding is declined, say which line and why the ticket wins. The next reader otherwise re-raises a decision that was already made, and the reviewer has no way to tell an oversight from a choice.
 - Testing notes (what was tested, how)
 - Links to related ADRs if applicable
 
@@ -150,9 +151,20 @@ The tracker is the only record of what is finished. A ticket left open after its
 - **A ticket whose work already sits on the default branch needs verifying, not rebuilding.** Prove it against each acceptance criterion with real test output, close it citing the pull request, and report that. Never re-implement merged work because the ticket looked open.
 - **Check the dependents.** A closed blocker that was holding other tickets open is worth one line in the report, because that is the real consequence of stale bookkeeping.
 
+### After the merge: prove the merged tree, then prune the branch
+
+- **Run the suite on the merged result, not on the branch.** Detached `origin/master` in the branch's own worktree — `git fetch -q origin && git switch --detach origin/master`, run the full test command, then `git worktree remove <path>`. That the files are present is not that the merged tree passes, and a repo with no CI has nothing else to say so.
+- **Delete the merged head branch, local and remote** — `git branch -d <branch>` and `gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>`. A merged branch left behind is the next session's "is this already in progress?" question, and it costs a diff to answer.
+- **`git branch -d` refuses while the local default branch is behind the merge.** A merge done on GitHub leaves local `master` older than `origin/master` and therefore not containing the branch: verify the merge commit appears in `git log --oneline origin/master`, then delete with `-D`, or fast-forward the local default first.
+- **Only merged branches are litter.** An unmerged branch is work: leave it and say in the report that it is still there, rather than tidying it away.
+- **`git fetch --prune` before reporting the cleanup.** Where the repo auto-deletes merged head branches, `origin/<head>` is already gone; a "remote branch left behind" note built from stale refs reads as unfinished work.
+- **Clean up only your own checkout.** Another session may be using the operator's primary clone, so leave its `master` where it is and say in the report that it is behind.
+- **The automatic version is a repository setting, and it belongs to the operator.** `delete_branch_on_merge` needs `administration: write`, which an agent's App should not hold — that permission also reaches repository deletion, transfer and branch-protection bypass. Point the operator at Settings → General → Pull requests → *Automatically delete head branches*, per repository, and leave the App's permissions alone. A refusal from the API is the correct answer here, not something to route around with a workflow file.
+
 ## Reporting PR state to the operator
 
 - **Qualify every PR with its repository — `owner/repo#N`, never a bare `#N`.** Across a fleet of repos a bare number is unactionable: the operator has to ask which project you meant, which is a wasted round trip and reads as sloppiness. The same holds for a list of PRs awaiting review.
+- **Say which kind of object it is — `PR #48`, `issue #26` — every time, in chat, in commit and PR bodies, and in notes.** GitHub shares one number space across issues and pull requests, so even a fully qualified `owner/repo#48` does not say which is meant. The word goes beside the number, never inferred from what the sentence seems to be about: the reader should not have to guess whether the migration was decided in a ticket or landed in a pull request.
 - **PR state is a call, not a memory.** Merges happen between turns, so a list compiled earlier in the session is stale by the time it is reported. Re-query immediately before saying anything: `gh pr view <n> --repo <owner>/<repo> --json state,mergedAt,mergeable`. When reporting that work has landed, verify the effect on the default branch too — a merge commit is not proof the files changed.
 - **A superseded PR is closed with a comment naming what replaced it** and why resolving the conflict was not worth it, so the next reader is not left reconstructing which of two overlapping PRs won.
 
@@ -200,4 +212,5 @@ Rules that hold either way:
 | Closing a PR without a comment | The reason is lost, and it looks arbitrary later | Comment why, and where the work went instead |
 | Leaving a ticket open after its pull request merges | The tracker says the work is unfinished: the next session re-implements it, and its dependents stay blocked | `Closes #<n>` in the PR body, then verify `gh issue view <n> --json state` and close by hand if needed |
 | "Implements #<n>" or "Part of #<n>" in the PR body, expecting a close | Only `Closes`/`Fixes`/`Resolves` auto-close; these make a cross-reference and nothing more | Use `Closes #<n>` |
+| A bare `#12`, or `owner/repo#12` with no PR/issue word | Issues and pull requests share one number space, so the reader cannot tell which object is meant and guesses from context | Write `PR #12` or `issue #12`; the word goes with the number |
 | First-person comment posting as the operator, with no attribution | Reads as the operator confessing the agent's mistake | Neutral voice, or an attribution note and a `coding agent` signature. Not needed when posting as a GitHub App |
