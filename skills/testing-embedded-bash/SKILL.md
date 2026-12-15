@@ -68,6 +68,26 @@ Where another program branches on the exit status, the codes are a contract and 
 - **Never write `<…>` inside a block, comments included.** `# <manifest> <script>` is a surviving placeholder to every guard the harness has, so the author's own parameter note aborts the fill and the suite stops before the case it was testing. Describe parameters in words (`# manifest file, script name`) and reserve angle brackets for values a filling step really substitutes — then fill is the only thing that has to know their spelling.
 - **A placeholder guard must `exit`, and a caller that captures stdout must fill into a file first.** Inside `$(fill …)` an `exit 1` leaves the subshell and the caller runs on with an empty block; a `return 1` is swallowed at every call site. Fill to `$WORK/x.sh` and paste `$(cat "$WORK/x.sh")` into the consumer instead. Where a block carries a placeholder the guard does not know (a `<name>` the test substitutes itself), substitute it *before* calling `fill`, or the guard fires on work the caller was about to do.
 - **A block copied between two steps is the same drift as a pasted copy in the harness.** When a later step needs the loop an earlier one already has, the later step says *run that block*. The single-shell rule forces each block to re-derive the paths it reads, and that is a couple of assignments, not a second copy of the loop, its snapshots and its output format. Two copies diverge on the first fix, and the one that is wrong is the one nobody re-read.
+- **A block that gains a placeholder aborts the harness at the first fill of that block, not at your
+  edit.** The fill guard exits there, so the suite stops early and every later section silently does
+  not run; your new case can print `ok` while the run exits non-zero. Read the exit status and the
+  final summary line, and teach `fill()` the new placeholder (or substitute it at the call site
+  before calling `fill`) in the same change as the block.
+- **Establish the harness's baseline before editing the block.** Run the unmodified script against the
+  unmodified skill first (`SKILL_UNDER_TEST=<skill path> bash scripts/test-<topic>.sh` where the
+  script honours a path override); if it already aborts — commonly the fill guard stopping on a
+  placeholder an earlier edit added to a block — then later sections were never running and the
+  suite's silence is not yours. Name that drift and repair the harness in the same change rather
+  than reading the abort as fallout from your edit.
+- **Changing what an assertion block demands also changes the shared fixture.** The base fixture's
+  tree decides what every existing case covers: commit there the manifest or file the check now
+  keys on, keep the old case that still fails, and add one case per new branch — one where the
+  requirement holds and one where it is exempt — so both halves are pinned.
+- **`set -e` is suppressed inside a function called on the left of `||`.** In
+  `install_x … || install_y …`, a `run cmd` that fails inside `install_x` does not stop the
+  function: the next line prints `… completed` and returns 0, the fallback never runs, and the
+  caller sees success after a command-not-found. Check the status explicitly (`run cmd || return 1`,
+  or `if ! run cmd; then return 1; fi`) whenever a function runs external commands and reports.
 
 ## References
 
