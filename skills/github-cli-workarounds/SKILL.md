@@ -79,6 +79,19 @@ rm -f "$body_file"
 - `--body-file` reads the file directly, bypassing shell parsing entirely
 - No escaping, no quoting gymnastics, no syntax errors
 
+**One-call form:** when the body is already in this shell, a quoted heredoc inside command
+substitution keeps the same literalness with no file to clean up:
+
+```bash
+gh pr create --title "PR title" --body "$(cat <<'EOF'
+Multi-line body with $literal and `backticks`.
+EOF
+)"
+```
+
+The single-quoted delimiter stops expansion and the real newlines survive; never fall back to
+`\n` inside a plain `'…'` argument.
+
 ## Common Pitfall: `\n` in Multi-line Bodies
 
 Inside bash single quotes, `\n` is **two literal characters** (backslash + n), not a newline. This means:
@@ -119,6 +132,18 @@ gh api graphql -f query='
 - **A count and a list that disagree mean the list source is wrong, not the count.** Print both before believing either, and say which endpoint each came from.
 - **`gh issue view <n> --json blockedBy` returns the same connection, closed blockers included**, so filter on `state` rather than assuming the field arrived narrowed.
 - **An empty list is a claim.** Never report a ticket as unblocked, or a blocker as gone, from a field that the endpoint does not populate.
+
+## Traps when reading PR state or the token's identity
+
+- **`mergeable` is computed asynchronously.** After pushing a merge that resolves a PR's conflicts
+  (the base branch folded into the head), `gh pr view --json mergeable` can keep reporting
+  `CONFLICTING`, then `UNKNOWN`, for several seconds. Confirm the resolution locally first —
+  `git merge-base --is-ancestor origin/<base> origin/<head>` succeeds once the pushed head contains
+  the base — then re-query the PR; never force-push to "retry" a stale verdict.
+- **An installation token cannot read `/app`.** `gh api /app` wants an App JWT and returns `A JSON
+  web token could not be decoded (HTTP 401)` even though the token is valid. To learn which bot the
+  token acts as, ask GraphQL: `gh api graphql -f query='{viewer{login}}' --jq '.data.viewer.login'`
+  (for example `agent-higgs[bot]`). That login is what the service's comments are authored under.
 
 ## When to Activate This Skill
 
