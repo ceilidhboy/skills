@@ -24,6 +24,12 @@ directory, say), `gaw` has nothing to set up: follow the repository's own layout
 worktree with `git worktree add .worktrees/<name> -b <type>/<slug> origin/<default-branch>` from
 the default branch. Repository docs outrank this skill.
 
+If a plain clone does not ignore `.worktrees/`, a worktree created inside it shows as untracked in
+the main checkout — and the main checkout may hold another session's uncommitted work — so put the
+worktree outside the working tree instead (a sibling directory beside `src/`, such as
+`<repo>/.worktrees/<name>`). Cut the branch from `origin/<default-branch>`, never local `HEAD`: the
+main checkout can sit several commits behind `origin`.
+
 ## Default behaviour
 
 0. A repository's own documented convention — `AGENTS.md`, `docs/agents/*` — decides how worktrees

@@ -140,6 +140,8 @@ first, because its rules override this one.
 - Testing notes (what was tested, how)
 - Links to related ADRs if applicable
 
+**Testing notes are checkable claims: write only what you actually ran.** Name the commands and the counts they returned; for mutation testing, list only the mutations executed — a plausible-sounding list or an untested mutation is an overclaim a reviewer will take at face value. If you notice an overclaim after opening the PR, correct the body immediately with `gh pr edit <n> --body` and read it back; a fixed body beats a merged one carrying false evidence.
+
 ### Close the ticket when the work merges
 
 The tracker is the only record of what is finished. A ticket left open after its pull request merges blocks its dependents and sends the next session to implement finished work a second time.
