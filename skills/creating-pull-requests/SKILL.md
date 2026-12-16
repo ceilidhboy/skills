@@ -2,8 +2,8 @@
 name: creating-pull-requests
 description: Company pull request workflow and branch policy. Use when user says "create a PR", "make a pull request", "open a PR", or when managing GitHub pull requests for company projects.
 author: Mike Scott
-version: '1.6.0'
-updated: '2026-12-14'
+version: '1.7.0'
+updated: '2026-12-15'
 ---
 
 # Creating Pull Requests
@@ -163,8 +163,27 @@ The tracker is the only record of what is finished. A ticket left open after its
 - **Clean up only your own checkout.** Another session may be using the operator's primary clone, so leave its `master` where it is and say in the report that it is behind.
 - **The automatic version is a repository setting, and it belongs to the operator.** `delete_branch_on_merge` needs `administration: write`, which an agent's App should not hold — that permission also reaches repository deletion, transfer and branch-protection bypass. Point the operator at Settings → General → Pull requests → *Automatically delete head branches*, per repository, and leave the App's permissions alone. A refusal from the API is the correct answer here, not something to route around with a workflow file.
 
+## When a repository lands without pull requests
+
+A pull request is worth its ceremony only where something reads it: CI that runs on the diff, a second reviewer, an issue that `Closes #<n>` should auto-close. A repository with no CI, owned and reviewed by the operator alone, that has not asked for PR review is gated at the operator's yes before the push — there a pull request adds a GitHub click and a stale `mergeable` verdict, not control. Decide by the repository, and say which rule you applied.
+
+- **A branch in the shared clone is not isolation.** A branch is a pointer to one commit; the clone keeps one working tree and one index, so two chats on different branches still overwrite each other's files and staged hunks. Isolate in a worktree (`git worktree add <path> -b <type>/<slug> origin/master`), then work and commit there — never in the shared checkout.
+- **Land by pushing the branch to the default branch, from the worktree:**
+
+  ```bash
+  git fetch origin && git rebase origin/master
+  git push origin HEAD:master
+  ```
+
+  The push fast-forwards the remote default ref; do not switch the shared clone to `master` to merge. A refused push means another session landed first: rebase again, re-run whatever check the rebase touched, push again — the chat holding the context resolves the collision itself, never leaving a conflicted branch for the operator. Then `git worktree remove <path>` and `git branch -D <branch>`; the primary clone's `master` catches up on its next pull.
+- **Nothing auto-closes without a pull request.** `Closes #<n>` fires only on a PR merge, so a direct-push repository closes the issue by hand, with a comment naming the commits (see *Close the ticket when the work merges*).
+- **Protect the default branch against damage, not against pushes.** The operator turns on a branch ruleset (Settings → Rules → Rulesets, target *Include default branch*) that ticks **Restrict deletions** and **Block force pushes** only. Leave **Require a pull request before merging** and **Restrict updates** off — that second rule blocks every push, including the fast-forward this flow needs. The App needs `administration: write` to set protection and should not hold it, so point the operator at the page rather than attempting it; verify with `gh api repos/<owner>/<repo>/rulesets` (an empty array means no ruleset yet).
+
 ## Reporting PR state to the operator
 
+- **Address the operator in the second person.** Write "What you need to do", never "What he must do" or any third-person wording copied from a profile note — the note describes him; the reply is addressed to him.
+- **Separate what only the operator can do from what you can execute.** Merges, approvals and decisions belong in their own numbered list before what you can run on the box once he says go; never bury a blocker in prose.
+- **A local branch is not a delivered feature.** Before telling the operator a feature is available or asking him to test it, check the entry point he will use (`<command> --help`) and the remote state (`git ls-remote --heads origin <branch>`, `gh pr list --head <branch> --state all`). A commit in a `.worktrees/` branch with no upstream is unmerged and absent from the installed tool; say what still needs pushing, merging and any service restart.
 - **Qualify every PR with its repository — `owner/repo#N`, never a bare `#N`.** Across a fleet of repos a bare number is unactionable: the operator has to ask which project you meant, which is a wasted round trip and reads as sloppiness. The same holds for a list of PRs awaiting review.
 - **Say which kind of object it is — `PR #48`, `issue #26` — every time, in chat, in commit and PR bodies, and in notes.** GitHub shares one number space across issues and pull requests, so even a fully qualified `owner/repo#48` does not say which is meant. The word goes beside the number, never inferred from what the sentence seems to be about: the reader should not have to guess whether the migration was decided in a ticket or landed in a pull request.
 - **PR state is a call, not a memory.** Merges happen between turns, so a list compiled earlier in the session is stale by the time it is reported. Re-query immediately before saying anything: `gh pr view <n> --repo <owner>/<repo> --json state,mergedAt,mergeable`. When reporting that work has landed, verify the effect on the default branch too — a merge commit is not proof the files changed.

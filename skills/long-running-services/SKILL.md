@@ -197,6 +197,17 @@ waiting for another signal, which is what makes a signal useful for testing a fr
 the budget as a row on the run — absent means unlimited, so a `resume` during a signalled run can
 lift the cap by clearing it — and show the claims left in the status view.
 
+**A control command another process writes is only noticed when the loop wakes.** `pause`,
+`resume` and `signal` write rows the supervisor reads, so they reach it only if the loop's idle
+wait looks: a wait that blocks until the next poll tick leaves a typed `signal` or `resume`
+sitting unnoticed for up to the whole poll interval (five minutes at the default), with nothing in
+the journal to say it was received. Read the gate — the paused flag and the claim budget — on
+each short wait slice and return from the wait when it differs from what the loop last saw, so the
+ordinary gate/sweep/fill path runs at once; quiet slices must do no other loop work. Prove it by
+starting the supervisor with `poll_interval` set to an hour, leaving it idle and paused, running
+the CLI command against the running process, and asserting the work starts within seconds —
+restarting the service after the command tests the restart, not the lever.
+
 ### 8. Guard memory in software, not with `MemoryMax`
 
 A cgroup cap OOM-kills the **whole unit**, in-flight children included, and a per-process cap
@@ -257,8 +268,80 @@ the minted credential, not only a child's. When the journal shows `gh auth login
 which credential path the service was meant to use: that string is `gh`'s generic missing-token
 message, not an instruction to adopt personal credentials.
 
+**A child that refuses an item at its own pre-check is an outcome, not a silent failure.** A
+supervisor that spawns children which validate their input first (a preflight, a base-merge probe,
+a lockfile check) will meet refusals: the child stops correctly, says why in its last message, and
+writes nothing to the artefact the supervisor reads. Recorded as the generic "child settled without
+writing <artefact>" failure, that refusal costs an attempt, returns to the head of the queue, is
+retried on the next run against the same unchanged input, and cannot be told from a child that
+died. Have the child write the refusal where the supervisor already reads outcomes (`conflict.json`
+beside the report, say), give it its own failure stage, and never retry it: a refusal is
+deterministic until the input changes, and changed input arrives as a fresh item. Before the first
+watched run, also check the first items' preconditions against live state — the first signal or
+resume should run something that can succeed, not burn a deterministic failure while the operator
+watches.
+
 Proving boot start needs the `Linger` check from step 2, not a reboot: `Linger=yes` plus
 `enabled` plus `WantedBy=default.target` is the whole mechanism.
+
+### 10. Watch it from outside the unit — three outcomes, not two
+
+A cron or reporting job that reads the unit is the other half of the crash bound: without a
+watch, `failed` is a state nobody sees. Query `systemctl --user show <unit>` for
+`LoadState,ActiveState,SubState,Result,NRestarts,StateChangeTimestamp`, and alarm on three
+distinct outcomes:
+
+- **`failed`** — alarm on the first check: reaching the start limit has already cost the burst,
+  and `Restart=always` will not revive the unit. The fix command is
+  `systemctl --user reset-failed <unit> && systemctl --user start <unit>`; `reset-failed` is not
+  optional, and "start it" alone looks like a fix that does nothing.
+- **`inactive`** — alarm on the **second consecutive** check, not the first, so a deliberate stop
+  and start around a config change never pages while a unit left stopped is still named inside
+  one work cycle. The fix command is `systemctl --user start <unit>`.
+- **`active`, `activating`, `deactivating`** — silent. `activating` is backoff inside a crash
+  loop; `deactivating` is a drain up to `TimeoutStopSec`.
+
+A check that cannot run — no bus, `systemctl` non-zero, output that does not parse — is a
+**broken check**: report it naming its error and never as the unit being down, and give it no
+`Fix:` command (no `systemctl` command fixes a broken bus). Keep the memory in a small JSON
+beside the service's database, with the reported episode keys, the pending first `inactive`
+sighting, and a broken-check flag held separately: one message per episode, at most four lines
+(state and since when, `Result`/`NRestarts`, the fix command); a reported episode closes with
+one line on recovery so a flapping unit cannot read as one that never happened, while an
+unreported episode (one `inactive` sighting that went away) recovers in silence; a check that
+runs when nothing changed writes nothing.
+
+**Do not keep a single "current episode" that each reading overwrites.** Two real faults came
+from that shape: a broken check replaced the reported `failed` episode, so the next working
+check re-alarmed the same failure (two messages for one episode); and a reported `failed`
+episode followed by an `inactive` sighting lost its reported flag, so the later `active` recovery
+was silent. Keep reported `ActiveState`+`Result` keys until the unit goes active, clear the
+broken flag only when a check works, and key a broken episode on `broken` rather than on the
+error text — a changing stderr message from the same outage is still one broken episode.
+
+**Verify the two edge shapes before trusting the query.** `systemctl --user show <missing>`
+exits 0 with `ActiveState=inactive`, `SubState=dead`, `Result=success` and
+`LoadState=not-found` — check `LoadState=loaded` or the alarm names a start command that will
+fail. A loaded unit that has never started has `ActiveState=inactive` with an empty
+`StateChangeTimestamp`; that is still a real inactive unit, not a broken check — render the
+"since" as boot/unknown rather than rejecting the reading.
+
+**Read only the properties the decision uses, and make optional ones optional.** `SubState` is
+useful context but no alarm decision branches on it: requiring it in the parser turns a valid
+reading into a broken check.
+
+**`Result` is verbatim metadata, not an enum to branch on.** On systemd 255 (Ubuntu 24.04) a
+`Restart=always` unit exhausting `StartLimitBurst` lands `failed` with `Result=exit-code`
+(the journal says `Start request repeated too quickly`), not `Result=start-limit-hit`; quote
+whatever systemd reports and let `ActiveState=failed` trigger the alarm. The start limit still
+requires `reset-failed` to clear.
+
+A cron-run watchdog has no login session: export `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` before any `systemctl --user` call, or systemctl exits 1 with
+`Failed to connect to bus` and a watchdog that reads that as "down" pages every tick. Test the
+watchdog with a fake `systemctl` executable first on `PATH` that records argv and those two
+variables: strip the variables from the child environment, and run the `Fix:` command extracted
+from the alarm through `bash -c` against the recording stub in a logged-in-shell environment.
 
 ## Pitfalls
 

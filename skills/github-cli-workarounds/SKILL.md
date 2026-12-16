@@ -140,6 +140,11 @@ gh api graphql -f query='
   `CONFLICTING`, then `UNKNOWN`, for several seconds. Confirm the resolution locally first —
   `git merge-base --is-ancestor origin/<base> origin/<head>` succeeds once the pushed head contains
   the base — then re-query the PR; never force-push to "retry" a stale verdict.
+- **`--json` is an allowlist, not a schema.** `gh pr view <n> --json state --jq '"#\(.number) \(.state)"'` prints `#null OPEN`: every field the jq filter names must also be listed in `--json`, and a missing one arrives as `null` with no error. A bare `null` for the number or the title is the field list to check first, not the query.
+- **An issue or PR URL can 404 for a private repository when fetched without credentials.** A link
+  handed over (a `@url:` in the request, a browser paste) proves nothing when an anonymous fetch
+  returns HTTP 404: read the ticket through the App CLI instead — `gh-app org issue view <n> --json
+  number,title,body,labels,comments,state` — and never report the 404 as the ticket not existing.
 - **An installation token cannot read `/app`.** `gh api /app` wants an App JWT and returns `A JSON
   web token could not be decoded (HTTP 401)` even though the token is valid. To learn which bot the
   token acts as, ask GraphQL: `gh api graphql -f query='{viewer{login}}' --jq '.data.viewer.login'`
