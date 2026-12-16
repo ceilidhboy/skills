@@ -2,6 +2,39 @@
 
 Guidelines for adding or updating skills in this repository.
 
+## Working in the shared clone
+
+Several chats run at once, and the clone at `~/code/ceilidhboy/skills` is shared by all of them. A git clone has one HEAD, one index and one working tree, so two chats that write there change the same files: one chat's uncommitted edit shows in another chat's diff, a branch switch moves another chat's uncommitted work, and a commit can sweep up files nobody reviewed.
+
+**The primary clone is read-only for agents.** An agent may read files there, and run `git log`, `git diff`, `git status` and `git fetch`. An agent must not edit a file, switch a branch, commit, pull or push there.
+
+**A change goes in a worktree of its own**, made before the first edit. This repository does not ignore `.worktrees/`, so place it beside `src/`:
+
+```bash
+git worktree add ../.worktrees/<slug> -b <type>/<slug> origin/master
+```
+
+The worktree has its own HEAD and index, so another chat's edits are not visible in it, and its own edits are not visible to another chat until the branch merges. Cut from `origin/master`, never the clone's `HEAD`, and remove the worktree and the branch after the merge — `symlinked-worktrees` has the details.
+
+Edits in a worktree are not live in `~/.agents/skills` until the branch merges and the primary clone fast-forwards, because the store's symlinks point at the primary checkout. That is deliberate; do not relink the store at a worktree.
+
+**The operator owns the primary clone.** The operator writes there, or names one chat to do so. A chat that finds uncommitted edits there leaves them alone and says so: they are another session's work, not litter.
+
+## Landing the change
+
+This repository lands by pushing a branch straight to `master`, not through a pull request: there is no CI, the reviewer is the operator reading the change in the chat, and the App cannot merge a pull request anyway.
+
+1. Work in a worktree, on a branch cut from `origin/master` (above). Check the change there — a script under `scripts/` where one covers it. Do not run `verify-skills.sh --mode dev` from a worktree: it expects the store's symlinks to point at the checkout it is reading, and they point at the primary clone.
+2. Report what changed and how it was checked, and ask the operator before anything is pushed.
+3. On the operator's yes, bring the branch up to date and push it to `master` from the worktree:
+   ```bash
+   git fetch origin && git rebase origin/master
+   git push origin HEAD:master
+   ```
+   A fast-forward lands it. A refused push means `master` moved — another chat landed first — so rebase again and re-run the check if the rebase touched the same files. The chat holding the context resolves this; it never leaves a conflicted branch for the operator.
+4. Delete the branch and remove the worktree: `git worktree remove <path>`, then `git branch -D <branch>`. Do not switch the primary clone by hand; its `master` fast-forwards on its next pull.
+5. Nothing here closes a ticket on its own: `Closes #<n>` fires only when a pull request merges, which is how `Socially-Free/auto-pr-review` lands. Close any issue by hand.
+
 ## Adding a new skill
 
 1. Create `skills/{name}/SKILL.md` with frontmatter and instructions.
