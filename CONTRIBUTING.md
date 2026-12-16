@@ -20,6 +20,21 @@ Edits in a worktree are not live in `~/.agents/skills` until the branch merges a
 
 **The operator owns the primary clone.** The operator writes there, or names one chat to do so. A chat that finds uncommitted edits there leaves them alone and says so: they are another session's work, not litter.
 
+## Landing the change
+
+This repository lands by pushing a branch straight to `master`, not through a pull request: there is no CI, the reviewer is the operator reading the change in the chat, and the App cannot merge a pull request anyway.
+
+1. Work in a worktree, on a branch cut from `origin/master` (above). Check the change there — a script under `scripts/` where one covers it. Do not run `verify-skills.sh --mode dev` from a worktree: it expects the store's symlinks to point at the checkout it is reading, and they point at the primary clone.
+2. Report what changed and how it was checked, and ask the operator before anything is pushed.
+3. On the operator's yes, bring the branch up to date and push it to `master` from the worktree:
+   ```bash
+   git fetch origin && git rebase origin/master
+   git push origin HEAD:master
+   ```
+   A fast-forward lands it. A refused push means `master` moved — another chat landed first — so rebase again and re-run the check if the rebase touched the same files. The chat holding the context resolves this; it never leaves a conflicted branch for the operator.
+4. Delete the branch and remove the worktree: `git worktree remove <path>`, then `git branch -D <branch>`. Do not switch the primary clone by hand; its `master` fast-forwards on its next pull.
+5. Nothing here closes a ticket on its own: `Closes #<n>` fires only when a pull request merges, which is how `Socially-Free/auto-pr-review` lands. Close any issue by hand.
+
 ## Adding a new skill
 
 1. Create `skills/{name}/SKILL.md` with frontmatter and instructions.
