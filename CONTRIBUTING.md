@@ -6,7 +6,7 @@ Guidelines for adding or updating skills in this repository.
 
 Several chats run at once, and the clone at `~/code/ceilidhboy/skills` is shared by all of them. A git clone has one HEAD, one index and one working tree, so two chats that write there change the same files: one chat's uncommitted edit shows in another chat's diff, a branch switch moves another chat's uncommitted work, and a commit can sweep up files nobody reviewed.
 
-**The primary clone is read-only for agents.** An agent may read files there, and run `git log`, `git diff`, `git status` and `git fetch`. An agent must not edit a file, switch a branch, commit, pull or push there.
+**The primary clone is read-only for agents, except for the fast-forward pull after a merge.** An agent may read files there, and run `git log`, `git diff`, `git status` and `git fetch`. An agent must not edit a file, switch a branch, commit or push there. The one write it makes is `git pull --ff-only` in the shared clone after its own change has landed — see *Landing the change* — and it stops and reports when git refuses.
 
 **A change goes in a worktree of its own**, made before the first edit. This repository does not ignore `.worktrees/`, so place it beside `src/`:
 
@@ -32,7 +32,7 @@ This repository lands by pushing a branch straight to `master`, not through a pu
    git push origin HEAD:master
    ```
    A fast-forward lands it. A refused push means `master` moved — another chat landed first — so rebase again and re-run the check if the rebase touched the same files. The chat holding the context resolves this; it never leaves a conflicted branch for the operator.
-4. Delete the branch and remove the worktree: `git worktree remove <path>`, then `git branch -D <branch>`. Do not switch the primary clone by hand; its `master` fast-forwards on its next pull.
+4. Right after the push, fast-forward the shared clone so the store sees the change: `git -C ~/code/ceilidhboy/skills/src pull --ff-only`. If it refuses — local `master` moved, or another chat's uncommitted file overlaps — report that and leave the clone alone; never force, stash or switch it there. Then delete the branch and remove the worktree: `git worktree remove <path>`, then `git branch -D <branch>`.
 5. Nothing here closes a ticket on its own: `Closes #<n>` fires only when a pull request merges, which is how `Socially-Free/auto-pr-review` lands. Close any issue by hand.
 
 ## Adding a new skill
