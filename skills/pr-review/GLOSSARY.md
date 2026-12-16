@@ -94,14 +94,16 @@ The default behaviour: review, show the report, wait at the gate, then post.
 _Avoid_: interactive mode, manual mode, gated mode
 
 **Post mode**:
-No gate: post the review as a comment and stop. Advisory — never an approval, never a request for
-changes, and never a change to the code.
+No gate: write the report and the record line, and stop; the queue submits the report as a
+pull-request review with the record's verdict — APPROVE or REQUEST_CHANGES, COMMENT when no verdict
+is expressible. Advisory — never a change to the code (beyond the step 2a base-merge commit).
 _Avoid_: auto mode, headless mode, unattended mode, silent mode
 
 **Comment review**:
 A review posted with `gh pr review --comment`, carrying no verdict state. It is what a self-authored
-pull request gets, because GitHub refuses approve and request-changes on your own PR — the verdict
-lives in the Bottom line and a banner says why the state is absent.
+pull request gets in present mode, because GitHub refuses approve and request-changes on your own
+PR — the verdict lives in the Bottom line and a banner says why the state is absent. In post mode
+the queue's GitHub App is never the author, so the review carries the real verdict.
 _Avoid_: self-review, comment mode, plain comment
 
 ### The record
