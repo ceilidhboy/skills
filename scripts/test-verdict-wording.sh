@@ -114,6 +114,28 @@ ck other_approves            "$(run_post 'pr-author' 'a-reviewer' "$APPROVE" | g
 ck other_requests_changes    "$(run_post 'pr-author' 'a-reviewer' "$YELLOW" | grep -c -- '--request-changes')" 1
 ck the_banner_explains_it    "$(run_post 'pr-author' 'pr-author' "$GREEN" >/dev/null; \
     grep -c 'not a verdict' "$WORK/run/pr-review/acme-widget/42/comment.md")" 1
+# Post mode posts nothing: every posting command the skill carries lives in this present-mode block.
+BLOCKS="$WORK/blocks"; mkdir -p "$BLOCKS"
+awk -v dir="$BLOCKS" '
+  /^```bash/ { n++; f = dir "/" sprintf("%03d.sh", n); inb=1; next }
+  inb && /^```/ { inb=0; next }
+  inb { print > f; next }
+' "$SKILL"
+posting_blocks=0; posting_is_present=0; comment_blocks=0; comment_is_present=0
+for f in "$BLOCKS"/*.sh; do
+  if grep -q 'gh pr review' "$f"; then
+    posting_blocks=$((posting_blocks + 1))
+    printf '%s\n' "$POST" | cmp -s - "$f" && posting_is_present=$((posting_is_present + 1))
+  fi
+  if grep -q 'comment\.md' "$f"; then
+    comment_blocks=$((comment_blocks + 1))
+    printf '%s\n' "$POST" | cmp -s - "$f" && comment_is_present=$((comment_is_present + 1))
+  fi
+done
+ck posting_only_in_present_block "$posting_blocks" 1
+ck posting_block_is_the_present_one "$posting_is_present" 1
+ck comment_md_only_in_present_block "$comment_blocks" 1
+ck comment_md_block_is_the_present_one "$comment_is_present" 1
 
 echo
 echo "== wording: one name for one finding, and the claim matches the authority"
