@@ -73,8 +73,9 @@ fresh branch cut from the real base instead of stacking.
 ## How to Create a PR
 
 1. Identify the correct feature branch (e.g. `feat/my-feature` or `fix/my-bugfix`), and check it was cut from the right base — see [The base](#the-base-where-a-ticket-branch-is-cut-from)
-2. Ensure the branch is pushed to GitHub
-3. Create the PR, passing the base you named in the PR body — `master` unless the project says otherwise:
+2. Refresh the base before pushing: `git fetch origin`, then compare with `git log --oneline HEAD..origin/<base>`. If the base has moved, merge `origin/<base>` into the feature branch (never force-push), resolve any conflict on the branch, and re-run the test suite on the merged result before pushing — a branch left behind its base carries stale mergeability and proves nothing about the tree the PR will land on.
+3. Ensure the branch is pushed to GitHub
+4. Create the PR, passing the base you named in the PR body — `master` unless the project says otherwise:
    ```bash
    gh pr create \
      --base master \
@@ -82,8 +83,8 @@ fresh branch cut from the real base instead of stacking.
      --title '<descriptive title>' \
      --body '<summary of changes>'
    ```
-4. Verify the PR was created successfully (check the URL)
-5. **Merge the same branch into the preview branches too** — see below
+5. Verify the PR was created successfully (check the URL)
+6. **Merge the same branch into the preview branches too** — see below
 
 ### After the PR is open: merge into the preview branches
 
@@ -137,6 +138,7 @@ first, because its rules override this one.
 - Summary of changes (what and why)
 - Key technical decisions
 - **Deliberate departures, named as such.** Where the ticket departs from its parent spec, or a review finding is declined, say which line and why the ticket wins. The next reader otherwise re-raises a decision that was already made, and the reviewer has no way to tell an oversight from a choice.
+- **Name the actor for an operation someone else performs.** A change that reacts to what another party does — an author force-pushing their own PR branch to an earlier commit, a client retrying a request — says who performs it in the title and opening lines, and what this side does instead (for the PR queue, only the fast-forward merge commit). A compressed label such as "force-push back" reads either as this tool doing the force-push or as rejecting a review, and costs a clarifying round trip before the change can be approved.
 - Testing notes (what was tested, how)
 - Links to related ADRs if applicable
 

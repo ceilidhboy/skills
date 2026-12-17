@@ -1,7 +1,7 @@
 ---
 name: long-running-services
 description: "Use when a daemon needs a home: unit, paths, stop control."
-version: 1.1.0
+version: 1.2.0
 author: Hermes Agent
 license: MIT
 platforms: [linux]
@@ -21,6 +21,12 @@ work in flight?".
 
 Not this skill: a check that runs and exits on a schedule — that is a Hermes cron job, see
 `hermes-cron-jobs`. The boundary is in step 1 below.
+
+**Every service test run is streamed live into the conversation as it happens, without being asked
+again.** This operator has had to remind more than once: never wait for settlement and report a
+summary only. Send an interim update the moment the trigger answers and the item is claimed, then
+forward journal lines, state rows and stream events at each milestone (step 9 spells out what to
+show).
 
 ## Procedure
 
@@ -208,6 +214,16 @@ starting the supervisor with `poll_interval` set to an hour, leaving it idle and
 the CLI command against the running process, and asserting the work starts within seconds —
 restarting the service after the command tests the restart, not the lever.
 
+**Opening a run adopts every pending item, not just an open run's.** Pausing closes the active
+run, so a `signal` or `resume` from paused finds no open run to move waiting items from: re-tagging
+only the open run's rows (or unassigned ones) leaves backlog attributed to a closed run, and a
+status grouped by run then reports nothing in flight and nothing to go while a worker is running
+an item. When a signalled run's budget is spent, close it and pause in the same act; the next
+signal or resume opens a fresh run and moves all still-pending items into it. Log a signalled
+budget only while one remains: the gate is read in the same loop that starts the worker, which can
+spend the single claim before the next pass, and a line reading "0 claim(s) allowed" after a
+signal allowed one reports the race, not the gate.
+
 ### 8. Guard memory in software, not with `MemoryMax`
 
 A cgroup cap OOM-kills the **whole unit**, in-flight children included, and a per-process cap
@@ -253,11 +269,44 @@ daemon-reload and ignored at runtime, so read the effective values back:
 and for memory caps compare the cgroup's own `memory.high` / `memory.max` under
 `/sys/fs/cgroup<ControlGroup>/`.
 
+**When the unit's `ExecStart` runs a script from a repo clone, restarting does not update the
+code either.** Pull (`git pull --ff-only`) the clone the symlink or path resolves into before the
+restart, and restart after the pull, or the service starts the old commit; confirm the running
+process picked the merged change up (a changed journal line, the new behaviour on its first tick)
+rather than assuming the restart reloaded it.
+
 **`is-active` proves the process started, not that it works.** Read the first real tick's
 outcome — the journal line, the state row's outcome column, the first API call's result —
 before calling the install done. A supervisor can sit `active` while its first poll or import
 has failed, and that tick is the only place missing credentials surface; `status` shows none
 of it.
+
+**Whenever a test run is started, print the running output as it happens — every time, not only
+when asked.** Print the trigger command and its immediate answer, then poll in bounded waits and show the evidence at each stage: new journal lines, the
+state row and settings read straight from the service's own database, and the key events of the
+run stream (artefacts written, the subprocess commands and their outcomes, the finding, the posted
+review or comment URL and read its opening lines and state back — a delivery wrapper that prepends
+an "automated, not a verdict / not a request for changes" banner or posts the report as a plain
+comment is a bug to fix before calling the run done). Send an interim update as soon as the trigger has answered and the item is claimed —
+the operator should be reading progress while the work is in flight, not a black-box summary after
+settlement — then each milestone and the settlement summary as they occur. A before-and-after
+summary alone reads as if the test were a black box; an operator who asked to watch a run wants the
+commands and outputs as they unfold. When a status summary disagrees with the database row
+mid-run, trust the row and the stream and report the discrepancy rather than repeating the summary.
+Keep the watch in a small loop script launched as a background process that writes the full
+summary to a workspace file before printing it, and read that file back to report: background
+notifications truncate the middle of long output, and the file is where the complete record
+survives.
+
+**Repairing live rows while the service is still running races its loop.** Do the repair through
+the service's own public lifecycle moves (`claim → start → complete`, `supersede`) with the shipped
+defaults, never raw `UPDATE`s that invent states. Expect the running loop to move rows between your
+reads — the boot import tick and the sweep keep firing even while the queue is paused — so a move
+refused as illegal usually means the service already did it: re-read the row before treating the
+repair as failed, and never re-apply a move to a row you read minutes ago. Finish the repair by
+reading the affected rows and the status view back, and with the pair reconciled (one completed
+row at the identity that was reviewed, the old-head row superseded by it) rather than two rows
+describing the same review.
 
 **A credential wrapper written for children covers the children only.** A service that mints
 per-call credentials by putting a wrapper first on `PATH` for its spawned workers (`gh` ->
@@ -275,11 +324,38 @@ writes nothing to the artefact the supervisor reads. Recorded as the generic "ch
 writing <artefact>" failure, that refusal costs an attempt, returns to the head of the queue, is
 retried on the next run against the same unchanged input, and cannot be told from a child that
 died. Have the child write the refusal where the supervisor already reads outcomes (`conflict.json`
-beside the report, say), give it its own failure stage, and never retry it: a refusal is
-deterministic until the input changes, and changed input arrives as a fresh item. Before the first
-watched run, also check the first items' preconditions against live state — the first signal or
-resume should run something that can succeed, not burn a deterministic failure while the operator
-watches.
+beside the report, say) and have the supervisor report it as a **finding of the item** — the work
+produced a result the operator can read, recorded as reviewed with the finding posted like any
+other outcome — not as a process failure: no failure stage, no attempt burned, no retry, because a
+refusal is deterministic until the input changes and changed input arrives as a fresh item. A
+generic "child settled without writing <artefact>" failure in the journal is then a bug in that
+contract, not a flaky child. Before the first watched run, also check the first items'
+preconditions against live state — the first signal or resume should run something that can
+succeed, not burn a deterministic failure while the operator watches.
+
+**An uncaught exception in a worker thread kills the thread, not the service.** The supervisor
+stays `active`, its other workers carry on, and the item the dead worker held is left `running`
+until its lease expires and the sweep returns it to the queue as "the claim ran out; no heartbeat
+renewed it", with an attempt burnt — a misleading reason for a bug in the completion path, read as
+a stuck item rather than a crashed worker. Convert storage and constraint errors raised while
+recording an outcome (a `UNIQUE` violation on an adoption or completion path, an `IntegrityError`)
+into a recorded failure for the item rather than letting them escape the worker, and wrap any
+multi-step state adoption (read another row, supersede it, update this one) in one transaction that
+refuses a collision as a handled error. When a journal line does say a worker died, treat the item
+it held as unreconciled and repair the row as well as the code.
+
+**A row moved onto an identity key another row already holds hits the UNIQUE constraint even if
+you supersede the other row first — a superseded row keeps its key.** Such a collision cannot be
+reconciled inside the completion path; stop it at admission instead. When a running review may
+itself move the item's identity (a resolved base merge pushed mid-review), the importer admits no
+new identity for that item while the entry is `running`: the head the review pushed gets no second
+row, the moved head is admitted by the next pass after the review settles, and the completed entry
+adopts the identity its canonical result line names (the verdict copy, the comment marker and the
+entry all follow the reviewed head). Block admission only for `running` entries — a `claimed` entry
+has not started and is still superseded on the spot, which gives up its claim before any work is
+spent. If a live run shows the old entry left `running` with a duplicate queued at the pushed head,
+the admission guard is missing; the review result itself is usually fine, so keep its comment,
+find the row at the reviewed head, and reconcile the pair instead of re-running the review.
 
 Proving boot start needs the `Linger` check from step 2, not a reboot: `Linger=yes` plus
 `enabled` plus `WantedBy=default.target` is the whole mechanism.
