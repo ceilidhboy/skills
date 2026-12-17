@@ -88,7 +88,7 @@ printf '%s\t%s\n' <name> "$(date +%s%3N)" >> "$SPLITS"
 | `legs_start` | step 4, after both launches have returned | both legs are running |
 | `legs_end` | step 5, the moment the last leg returns | both legs finished |
 | `assembly_end` | end of step 9 | consolidation, reversal check, sanitisation and report write done |
-| `t4` | step 13 after posting — or immediately before the final answer when the review is not posted | delivered |
+| `t4` | when the report is final and ready to deliver — before step 12 in present mode, or immediately before the final answer in post mode | delivered ready (report written; no human wait) |
 
 Emit `t0` now. Then emit each remaining stamp **at the step named**, as that phase ends.
 
@@ -880,12 +880,49 @@ Write the sanitised report into that file — it is already mode 600, and trunca
 the mode, so the report never exists readable by another account even for a moment. The file lives in
 the review workspace and survives for follow-up questions.
 
+**The report carries its own timing table, immediately above the Bottom line.** Put this section
+between the "What's Correct" appendix and the `---` that introduces `## Bottom line`, in both modes
+and in every report — a manual review gets the same timings as an automated one:
+
+```markdown
+## Timing
+
+| Phase | Duration |
+|---|---:|
+| Preflight | 3m 24s |
+| Dispatch | 25s |
+| Legs — reviewer | 4m 01s |
+| Legs — oracle | 3m 48s |
+| Legs — wall clock (parallel) | 4m 02s |
+| Assembly | 2m 00s |
+| Delivery | 30s |
+| **Total** | **10m 22s** |
+```
+
+- Every row is a field of the step 9.5 timing object: `preflight_ms`, `dispatch_ms`, `reviewer_ms`,
+  `oracle_ms`, `legs_ms`, `assembly_ms`, `delivery_ms`, `total_ms`. Format milliseconds as whole
+  seconds (`3m 24s`, `25s`, `0s` under a second); round to the nearest second, never invent a
+  precision the stopwatch did not have and never add a row the object does not carry.
+- The legs run in parallel, so `legs_ms` is their wall clock and the two leg rows exceed it; `total_ms`
+  is wall time from the start to a report ready to deliver. `Delivery` is the time from the report's
+  assembly to its final state before delivery — the human approval wait in present mode and the
+  network time of the post itself are not review time.
+- When the timing is incomplete (`timing_complete: false` — a stamp never landed), do not invent rows
+  or zeros: in the same place write one line, `Timing incomplete — missing: <stamp names>.`
+- This table is the review skill's to write into `report.md`; the queue posts the report as it finds
+  it and never edits the review body.
+
 ### 9.5. Split times
 
-Record the splits; do not narrate them in the report. A review is long enough that the shape of its
-cost is worth knowing, and knowing whether 18 minutes is the legs or the assembly changes what to
-optimise — but a timing block on every report is noise. So: **always measure, log into the record,
-and show the numbers only when asked** (or in the aggregate over the record).
+Record the splits in the record **and** put them in the report — a review is long enough that the
+shape of its cost is worth knowing, and knowing whether 18 minutes is the legs or the assembly
+changes what to optimise. The report's table sits immediately above the Bottom line in the format
+shown in step 9, built from the object below.
+
+Emit `t4` before that object is computed: in present mode at the end of step 11.5, before step 12
+shows the report; in post mode once the report is final and before the final answer. `delivery_ms`
+is assembly-to-report-ready — a human approval wait or the network of the post itself is never
+counted as review time.
 
 Derive them from the stamps emitted in step 0. Those values are epoch **milliseconds**, so the
 differences are already milliseconds:
@@ -937,6 +974,13 @@ Two facts that make the numbers mean something:
   reaching for anything else.
 
 Never block or re-run a step to tidy up a measurement.
+
+**Write the report's Timing table from this object, not from memory.** After the block above has
+produced `TIMING`, rewrite `report.md` with the `## Timing` table (step 9's format) immediately
+above the `---` before `## Bottom line` — before presenting (present mode) or handing off (post
+mode). `TIMING` still goes into the record verbatim at step 9.6. A missing stamp makes
+`timing_complete:false`, and the report's table becomes the one-line `Timing incomplete — missing:
+…` note rather than partial or invented numbers.
 
 **A missing split is loud, never silent.** The record is still written — the findings are worth more
 than the timings — but it carries `timing_complete:false` and the names of the stamps that never
