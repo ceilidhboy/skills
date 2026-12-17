@@ -618,6 +618,19 @@ ck stage_stray_still_local "$(git -C "$FX/wt" status --porcelain stray.txt)" " M
 ck stage_pushed "$(git -C "$FX/wt" rev-parse HEAD)" "$(git -C "$FX/wt" rev-parse origin/feat/x)"
 
 echo
+echo "== pipeline: post mode leaves a pushable repository untouched"
+FX="$WORK/post-pushable"; pushable_fixture "$FX" '{"scripts":{"pint":["pint"],"fix":["@pint"]}}'
+git -C "$FX/wt" checkout -q -- stray.txt     # drop this fixture's local edit; post mode needs a clean tree
+resolved "$FX" > /dev/null
+origin_before=$(git -C "$FX/origin.git" rev-parse refs/heads/feat/x)
+head_before=$(git -C "$FX/wt" rev-parse HEAD)
+post_run "$FX"; rc=$?
+ck post_pushable_exit "$rc" 0
+ck post_pushable_tree_clean "$(git -C "$FX/wt" status --porcelain)" ""
+ck post_pushable_head_unchanged "$(git -C "$FX/wt" rev-parse HEAD)" "$head_before"
+ck post_pushable_origin_unchanged "$(git -C "$FX/origin.git" rev-parse refs/heads/feat/x)" "$origin_before"
+
+echo
 echo "== merge probe: the head branch's ref is asserted before the merge"
 # merge_run <worktree> <runtime-dir> [post|present]
 # The block is run with a trailer that prints MERGE_EXIT, because each bash call is its own shell in

@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Review a GitHub pull request by orchestrating reviewer + oracle sub-agents directly from the orchestrating session, consolidating their findings into a single report, and asking for approval before posting. Interactive by default; set PR_REVIEW_MODE=post to post the review as a plain comment without asking, for headless dispatch. Use when user says "review PR #N", "review pull request", "review this PR", "review N on owner/repo", provides a PR URL, or asks for a PR review.
+description: Review a GitHub pull request by orchestrating reviewer + oracle sub-agents directly from the orchestrating session, consolidating their findings into a single report, and asking for approval before posting. Interactive by default; set PR_REVIEW_MODE=post for headless dispatch, where it writes the report and the review record without posting and the queue submits the review. Use when user says "review PR #N", "review pull request", "review this PR", "review N on owner/repo", provides a PR URL, or asks for a PR review.
 ---
 
 # PR Review
@@ -26,7 +26,9 @@ The skill runs in one of two modes, chosen by the caller:
 | Mode | Set by | Behaviour |
 |---|---|---|
 | `present` (default) | nothing | Review, present the report, wait, then post it as an approval or a request for changes |
-| `post` | `PR_REVIEW_MODE=post` | Review without asking, write the report and the review record; **the queue submits the report as a PR review** — `APPROVE` or `REQUEST_CHANGES` from the verdict (step 13), `COMMENT` only when GitHub forbids a verdict — and the skill posts nothing itself. No inline fixes, no issues; the one commit it may make is the base merge that resolves a pre-existing conflict (step 2a), pushed to the PR branch |
+| `post` | `PR_REVIEW_MODE=post` | Review without asking, write the report and the review record; **the queue submits the report as a PR review** — `APPROVE` or `REQUEST_CHANGES` from the record's verdict (step 9.6), `COMMENT` only for `commented` — and the skill posts nothing itself. No inline fixes, no issues, no approval gate; the one commit it may make is the base merge that resolves a pre-existing conflict (step 2a), pushed to the PR branch |
+
+**In post mode the report's path is a contract.** The queue reads exactly `${XDG_RUNTIME_DIR}/pr-review/<owner>-<repo>/<number>/report.md` and submits that file as the pull request's review, adding its hidden head marker; the skill writes the review there and nowhere else, and never posts it itself.
 
 **In post mode the worktree arrives as the process's working directory and nothing else** — no
 variable but `PR_REVIEW_MODE` crosses the boundary, so there is no `--workdir` to get wrong and no
@@ -108,7 +110,7 @@ Extract the PR number and optional owner/repo from:
 | `https://github.com/owner/repo/pull/44` | number=44, owner/repo parsed from URL |
 | `owner/repo#44` | number=44, owner/repo parsed |
 
-If the owner/repo cannot be determined from the task or the git remote, ask the user before proceeding.
+If the owner/repo cannot be determined from the task or the git remote, ask the user before proceeding — except in `post` mode, where there is nobody to ask: stop with exit 2 and a message naming what could not be determined, and run no review.
 
 ### 1.5. Resolve the PR, then verify its base (hard gate)
 
@@ -141,7 +143,10 @@ claims an entry at a head, and that head is what the review is for — and `head
 none. Substituting the current tip for a recorded sha would review a commit nobody asked about, so a
 caller's sha is never silently upgraded. (The one later move is the merge commit step 2a keeps when
 it resolves a conflict — from then on that commit is the reviewed head, as step 2a spells out.) If
-`state` is not `OPEN`, say so and confirm the user still wants a review.
+`state` is not `OPEN`: in present mode say so and confirm the user still wants a review; in `post`
+mode there is nobody to ask — write the short report saying the pull request is no longer open,
+append the one record line with verdict `not-posted` (step 9.6), and stop; the queue submits
+nothing.
 
 **Now the base gate. Do not skip it.**
 
@@ -153,9 +158,9 @@ it resolves a conflict — from then on that commit is the reviewed head, as ste
 | `saga/*` | the project assembles one feature across several PRs; ticket PRs target the saga, never `master` | proceed, and quote the project's rule |
 | named in the repository's own guidance | the project documents this base | proceed, and quote what you found |
 | the head branch of another open PR | a stack; this PR layers on that one | proceed, and name the parent PR |
-| anything else — `develop`, `staging`, a mistyped ticket branch, an unexplained branch | mis-aimed, or at least unexplained | stop and ask (below) |
+| anything else — `develop`, `staging`, a mistyped ticket branch, an unexplained branch | mis-aimed, or at least unexplained | stop and report (below) |
 
-**Resolve it in that order, and only ask when every rung has failed.** Each rung is one cheap test, so a correct non-`master` base is confirmed in seconds and nobody is interrupted for it.
+**Resolve it in that order, and only ask when every rung has failed** (in `post` mode there is nobody to ask: stop and report). Each rung is one cheap test, so a correct non-`master` base is confirmed in seconds and nobody is interrupted for it.
 
 ```bash
 # Fill in from step 1.5: this is its own shell, so nothing set earlier is here.
@@ -186,7 +191,7 @@ A base confirmed by rung 1 to 4 is correct: **record it, with the evidence that 
 
 **If no rung confirmed the base:**
 
-1. Check whether the user explicitly mentioned the non-master target in their request (e.g., "review PR #123 which targets develop").
+1. Check whether the user explicitly mentioned the non-master target in their request (e.g., "review PR #123 which targets develop") — present mode only; post mode has no user to have mentioned it.
 2. **If the user did NOT explicitly mention it:** Stop immediately. Report:
    > ⚠️ **PR #<number> targets `<PR_BASE>`, not `master`.** Nothing in the project's own guidance names that base, and it is not another open PR's head, so this PR may be aimed at the wrong branch. Aborting review to avoid wasted effort. Please verify with the PR author.
    Do **not** proceed with the review. Do **not** merge the base. Do **not** run any review steps.
@@ -430,7 +435,7 @@ The default is to fix the conflict, in both modes. A branch that conflicts with 
    ```json
    {"base": "master", "head_sha": "<PR_HEAD_SHA>", "files": ["path/to/file"], "reason": "why it was left unresolved"}
    ```
-3. **The conflict is a finding of this review, not an error of the process.** Write the report (step 9) — a short one is right: a red Bottom line and one 🔴 finding that names the base, the conflicted files and the reason the resolution was left to the author, asking them to merge `<PR_BASE>` so the review can run on the result. Append the record line (step 9.6) at the PR's own head sha and post via step 13 like any other review. Do not write `preflight.json`, and do not stop silently: no review of the merged tree ran, and the comment must say exactly that.
+3. **The conflict is a finding of this review, not an error of the process.** Write the report (step 9) — a short one is right: a red Bottom line and one 🔴 finding that names the base, the conflicted files and the reason the resolution was left to the author, asking them to merge `<PR_BASE>` so the review can run on the result. Append the record line (step 9.6) at the PR's own head sha and deliver it like any other review — present mode posts it at step 13, while post mode leaves the report and record line for the queue. Do not write `preflight.json`, and do not stop silently: no review of the merged tree ran, and the review body must say exactly that.
 
 ### 2b. Build production assets (before the pipeline)
 
@@ -452,14 +457,14 @@ Look for a `build` script in `package.json` — in Laravel + Wayfinder projects 
 | Outcome | Action |
 |---|---|
 | Build succeeds | Proceed to step 2.5. Commit nothing — build outputs (`public/build`, generated route definitions) are gitignored. |
-| Build succeeds but modifies **tracked** files | Commit them as auto-fixes (`git add -A && git commit -m "chore: regenerate build artifacts"`), then proceed. If the diff is substantial rather than obviously generated, stop and ask the user. |
+| Build succeeds but modifies **tracked** files | **Present mode:** commit them as auto-fixes (`git add -A && git commit -m "chore: regenerate build artifacts"`), then proceed; if the diff is substantial rather than obviously generated, stop and ask the user. **Post mode:** commit nothing and ask nobody — restore the tracked files to HEAD (`git reset -q --hard HEAD`) so the reviewed tree is the author's, leave untracked build output in place, and carry the rewrite into the report as a 🟡 [Inline fix] finding naming the files and the build command. |
 | Build fails because dependencies are missing, or artifacts are absent or stale | **Fix it.** Install dependencies and rebuild, then re-run. This is yours to solve, not a finding to report. |
 | Build fails on the branch's own code (a dangling import, a type error) | **Stop.** This **is** a PR finding and a blocker — report it with the failing output. It is not an environment defect, and the review must see it. |
 | No frontend build script (backend-only repo) | Skip this step, note it, and proceed to step 2.5. |
 
 **In post mode the workspace arrives with dependencies installed — and that does not forbid installing more.** Preflight assertion 6 has already failed a run whose `vendor/`/`node_modules/` were absent at spawn: the caller's provisioning contract. But dependencies live in untracked directories, and the tree under review can need packages the installed set lacks — most often after a step 2a base merge has brought the base's newer manifests and lock, or when the branch itself edited a manifest. Work that fails because dependencies are missing or stale is the review's to solve: run the manager's install step (`composer install`, `bun install`, `npm ci`) against the tree's lock, rebuild, and carry on. It writes no tracked file, it only refreshes provider state the caller installed for a different head, and it is allowed in both modes. What post mode never does is install before preflight to paper over a workspace the caller handed over broken.
 
-**If generated-artifact errors appear anyway** — a missing Vite manifest, missing properties on Wayfinder definitions — do not classify them as pre-existing and do not hand them to the review. Run the build and re-run the pipeline. An error the merge would ship is an error, whatever produced it: production does not care that it predates the diff. Only a build that fails on the branch's own code is reportable, and then it is a blocker, not an environment note.
+**If generated-artifact errors appear anyway** — a missing Vite manifest, missing properties on Wayfinder definitions — do not classify them as pre-existing and do not hand them to the review. Run the build and re-run the pipeline. An error the merge would ship is an error, whatever produced it: production does not care that it predates the diff. A build that fails on the branch's own code is reportable, and then it is a blocker, not an environment note. (A successful build that rewrote tracked files is post mode's drift finding, in the table above.)
 
 **Why before the pipeline, not after:** the pipeline's fix run invokes `tsc`, and `tsc` reads those generated definitions. Building afterwards validates a different tree than the one that failed. See `guide.md` for the rationale.
 
@@ -714,9 +719,10 @@ drift was fixed and pushed, and the label's absence is information too.
 #### Say what ran
 
 Both modes print the command and its exit status, and the report carries one line naming it —
-`Baseline: composer run-script fix — exit 0` — beside the legend at the top (step 6). This is what
-lets a reader of the review tell "green" from "never checked": the report names the pipeline that
-actually ran, and a project that has none never reaches the report at all.
+`Baseline: composer run-script fix — exit 0`, or the non-zero status of a baseline post mode could
+not make green — beside the legend at the top (step 6). This is what lets a reader of the review
+tell "green" from "never checked": the report names the pipeline that actually ran, and a project
+that has none never reaches the report at all.
 
 **Interpret the result:**
 
@@ -724,7 +730,7 @@ actually ran, and a project that has none never reaches the report at all.
 |---|---|
 | Every command exits 0 | Proceed to step 3. In present mode, whatever the pipeline rewrote has been staged, committed and pushed first. |
 | Every command exits 0, and post mode reports formatter drift | Proceed to step 3, carrying the `formatting` finding above into the report. The tree is already back at HEAD. |
-| A command exits non-zero | **Stop.** Report the failing command and its output to the user. Ask whether to fix the failure first or proceed with the review knowing it pre-exists. Do not proceed silently. |
+| A command exits non-zero | **Present mode:** stop, report the failing command and its output to the user, and ask whether to fix the failure first or proceed with the review knowing it pre-exists. **Post mode:** there is nobody to ask — fix the environment where it can (install, build), and if the baseline still fails, proceed with a partial review: the report's baseline line names the non-zero exit, the clause after the legend says the baseline could not run, the failing command and output are a finding, and the verdict is `request-changes`, never `approve`. Do not proceed silently. |
 | The project declares no `fix` script | **Stop** — the resolution block already did, with exit 3 and a `preflight.json` naming assertion `pipeline` in post mode. Nothing to review against is not a review with fewer checks. |
 | The post-mode block refuses (exit 4): a dirty tree, or one that did not return to HEAD | **Stop.** Nothing was reviewed, nothing is claimed, and no `preflight.json` exists — exit 4 is that case, and exit 3 always means an assertion wrote one. A tree that was dirty before the run contradicts preflight's assertion 5, so the workspace is wrong rather than the PR. |
 
@@ -860,7 +866,7 @@ For each reversal, read the actual code in the worktree, weigh both arguments ag
 |---|---|
 | New recommendation is clearly correct | Keep it + add ⚠️ **Reversal note:** explaining the earlier recommendation and why it is walked back |
 | Previous recommendation is clearly correct | Drop the new request; move it to "Confirmed correct" with a one-line explanation |
-| Genuinely ambiguous | Do not include in the report; escalate to the user for arbitration with the tradeoff summarised |
+| Genuinely ambiguous | Do not include in the report; escalate to the user for arbitration with the tradeoff summarised. In `post` mode there is nobody to escalate to: leave the item out of the report so no contradictory request is published |
 
 ### 8. Sanitise
 
@@ -1026,7 +1032,10 @@ commit's sha when step 2a kept a merge that resolved a conflict (step 2a, steps 
 🟡 **CONSIDER NOT APPROVING** or 🔴 **DO NOT APPROVE** Bottom line, and for any partial review (a
 dead leg or a baseline that could not run downgrades a green Bottom line to a request for changes);
 write `commented` only when `REVIEW_IS_SELF=1`, where GitHub refuses a verdict on the author's own
-pull request; write `not-posted` when the pull request is no longer `OPEN` at the step 13 check. In
+pull request; write `not-posted` when the pull request is no longer `OPEN` at the delivery check
+(step 12's state re-read). In `post` mode hold this one append until after that re-read, so a
+request that is no longer `OPEN` is recorded as `not-posted` on the same single line and the queue
+submits nothing. In
 `post` mode the queue submits this verdict as the pull-request review — `approve` → `APPROVE`,
 `request-changes` → `REQUEST_CHANGES`, `commented` → `COMMENT`, `not-posted` → nothing — and records
 the review's URL on its entry, so `comment_url` in the record stays empty.
@@ -1117,11 +1126,11 @@ Then:
 - **Operator accepts** → Fix the inline findings, commit each, proceed to step 11, then settle the outstanding issues (step 14) **before** the review is posted. On an approve verdict they have to exist first, not after — see step 10 and `guide.md`, "Why an approval may not carry notes".
 - **Operator overrides** → Apply the overrides; leave everything not authorised for the author.
 
-**In `post` mode**, there is nobody to authorise anything, so the buckets are structure for the comment and nothing more. State the disposition line as a recommendation — `Recommended disposition: Inline fix: 7 (~2h) · Issue: 3 · Decision: 0` — and never ask. Fixing is off the table (see Mode), so the line reads as advice to the author, not as a question.
+**In `post` mode**, there is nobody to authorise anything, so the buckets are structure for the report and nothing more. State the disposition line as a recommendation — `Recommended disposition: Inline fix: 7 (~2h) · Issue: 3 · Decision: 0` — and never ask. Fixing is off the table (see Mode), so the line reads as advice to the author, not as a question.
 
 ### 11. Run the code quality pipeline on your changes (only if inline fixes were applied)
 
-**`post` mode never fixes anything, so this step and step 11.5 are skipped entirely.** There are no changes of its own to pipeline, no commits to push, and no red-first ordering to honour — the review reports and stops. (A step 2a conflict-resolution merge is administrative, not a fix, and is handled there.) Reading them is still worth it: they are the standard the comment asks the author to meet.
+**`post` mode never fixes anything, so this step and step 11.5 are skipped entirely.** There are no changes of its own to pipeline, no commits to push, and no red-first ordering to honour — the review reports and stops. (A step 2a conflict-resolution merge is administrative, not a fix, and is handled there.) Reading them is still worth it: they are the standard the report asks the author to meet.
 
 After any inline fixes are committed, run the pipeline again to catch auto-fixes your changes introduced. **Re-run step 2.5's blocks — the Present mode run block, then Stage, commit and push — and do not resolve again.** The project's declaration has not changed, and the two blocks re-derive `REVIEW_DIR` and `PIPELINE` themselves, which is all a second shell needs; copying the loop here would be a second copy of the rule that has to be kept in step with the first. The snapshots are re-taken by the run block, so the stage block stages exactly what this run rewrote.
 
@@ -1167,11 +1176,11 @@ When a test is genuinely impractical, the fix still ships and the reason is reco
 
 ### 12. Present for approval
 
-**In `post` mode there is no approval gate.** Do the state and thread re-reads and the report write below — they exist for correctness, not for the gate — then go straight to step 13. Do not ask "post it?", do not wait, and do not treat the absence of an answer as a reason to stop.
+**In `post` mode there is no approval gate.** Do the state and thread re-reads and the report write below — they exist for correctness, not for the gate — then go straight to step 13's post-mode paragraph: the report and record line are the deliverable and the queue submits them. Do not ask "post it?", do not wait, and do not treat the absence of an answer as a reason to stop.
 
 **Re-read the discussion thread before presenting.** The review ran for 45–90 minutes, so the author may have replied while it did — re-run the `issues/<number>/comments` read from step 3 and compare the timestamps with the context file. If a reply has answered an outstanding question or corrected a point, close or amend that finding in the report before presenting it. A review that arrives asking about something already answered on the PR spends the author's time and shows the conversation was never opened.
 
-**Re-read the pull request's state too: a review can outlive its PR.** The gate waits on a human, and that wait has no upper bound — a small PR can merge overnight while the report still reads as "waiting for post approval". Run `gh pr view <number> --repo <owner/repo> --json state,mergedAt,headRefOid` beside the thread read, and compare it with the head held in the context file. If the state is no longer `OPEN`, **stop**: post nothing, push nothing, and say plainly what happened (in `post` mode the verdict is `not-posted`). There is nothing left to approve; GitHub froze `headRefOid` at the merge and deleted the head branch, so a push now recreates a branch belonging to no pull request and strands the review's commits on it. Record the review with the verdict `not-posted`, and ask how to re-home the work — a follow-up PR from the same commit is usually the cheapest.
+**Re-read the pull request's state too: a review can outlive its PR.** The gate waits on a human, and that wait has no upper bound — a small PR can merge overnight while the report still reads as "waiting for post approval". Run `gh pr view <number> --repo <owner/repo> --json state,mergedAt,headRefOid` beside the thread read, and compare it with the head held in the context file. If the state is no longer `OPEN`, **stop**: post nothing, push nothing, and say plainly what happened. There is nothing left to approve; GitHub froze `headRefOid` at the merge and deleted the head branch, so a push now recreates a branch belonging to no pull request and strands the review's commits on it. Record the review with the verdict `not-posted` — in `post` mode write that one record line here, after this re-read (step 9.6 holds its append until now), and the queue submits nothing; in present mode ask how to re-home the work, since a follow-up PR from the same commit is usually the cheapest.
 
 **Write the full report contents as your actual response text** — copy the Markdown directly into what you say to the user. Do NOT summarize it. Do NOT just read it into a tool output block and describe it. The user reads the report inline.
 
@@ -1254,7 +1263,7 @@ fi
 
 ### 14. File the outstanding findings as GitHub issues
 
-**Skip this step entirely in `post` mode.** Creating issues needs an explicit yes and there is nobody to give one, so unfixed findings are named in the comment as follow-ups for the author or the operator to raise.
+**Skip this step entirely in `post` mode.** Creating issues needs an explicit yes and there is nobody to give one, so unfixed findings are named in the report as follow-ups for the author or the operator to raise.
 
 **On an approval this step blocks delivery.** Step 10 forbids an approve verdict with untracked findings, so the issues exist *before* the review is posted: propose them, take the yes, create them, link them, and only then post the approval. Filing is part of the review rather than an extra it would be nice to do — a PR about to merge has no later round in which a note can be rescued, and a finding that lives only in a review body is a finding nobody schedules.
 
