@@ -26,7 +26,7 @@ The skill runs in one of two modes, chosen by the caller:
 | Mode | Set by | Behaviour |
 |---|---|---|
 | `present` (default) | nothing | Review, present the report, wait, then post it as an approval or a request for changes |
-| `post` | `PR_REVIEW_MODE=post` | Review, then post the report as a **plain PR comment** without asking. No inline fixes, no issues, no approval, no change request — the one commit it may make is the base merge that resolves a pre-existing conflict (step 2a), pushed to the PR branch |
+| `post` | `PR_REVIEW_MODE=post` | Review without asking, write the report and the review record; **the queue submits the report as a PR review** — `APPROVE` or `REQUEST_CHANGES` from the verdict (step 13), `COMMENT` only when GitHub forbids a verdict — and the skill posts nothing itself. No inline fixes, no issues; the one commit it may make is the base merge that resolves a pre-existing conflict (step 2a), pushed to the PR branch |
 
 **In post mode the worktree arrives as the process's working directory and nothing else** — no
 variable but `PR_REVIEW_MODE` crosses the boundary, so there is no `--workdir` to get wrong and no
@@ -46,7 +46,7 @@ esac
 
 **Why the gate exists, and why `post` removes it.** Present mode exists so a human can read the report and interact — fix a finding, ask a question, revise the wording — before it goes public. A dispatcher has no such human, so the gate becomes a stall: the only answer it could ever give is "post it". `post` states that answer in advance, and changes nothing else about the review itself.
 
-**`post` mode is advisory by design — it never changes the code.** It writes no inline fixes, no pipeline commits, no issues; a comment it posts can be withdrawn or edited. The one write it may make is administrative: when the PR conflicts with its base (step 2a) it merges the base in, resolves the conflict, and pushes that merge commit, because a conflicted branch cannot be merged or reviewed as it will merge. That is what makes it safe to run unattended over a queue: the worst a mistaken or manipulated review can do is leave a wrong comment on a pull request or a base-merge commit the author can revert. It also means every finding stays the author's to fix — the review recommends, it never acts on them.
+**`post` mode is advisory by design — it never changes the code.** It writes no inline fixes, no pipeline commits, no issues; the queue submits the report as a GitHub pull-request review, which a maintainer can dismiss. The one write the skill may make is administrative: when the PR conflicts with its base (step 2a) it merges the base in, resolves the conflict, and pushes that merge commit, because a conflicted branch cannot be merged or reviewed as it will merge. That is what makes it safe to run unattended over a queue: the worst a mistaken or manipulated review can do is leave a wrong review or a base-merge commit the author can revert. It also means every finding stays the author's to fix — the review recommends, it never acts on them.
 
 The variable belongs to the caller. This skill defines the two values and no others, and names nothing about who is calling it.
 
@@ -977,6 +977,16 @@ printf '%s\n' "$(jq -nc \
 commit's sha when step 2a kept a merge that resolved a conflict (step 2a, steps 4–6). The record's
 `sha` is the head the review actually covered.
 
+**`verdict` is the review's decision, not the mode's.** Write `approve` only when the Bottom line is
+🟢 **APPROVE**, both legs returned `ok` and the pipeline baseline ran; write `request-changes` for a
+🟡 **CONSIDER NOT APPROVING** or 🔴 **DO NOT APPROVE** Bottom line, and for any partial review (a
+dead leg or a baseline that could not run downgrades a green Bottom line to a request for changes);
+write `commented` only when `REVIEW_IS_SELF=1`, where GitHub refuses a verdict on the author's own
+pull request; write `not-posted` when the pull request is no longer `OPEN` at the step 13 check. In
+`post` mode the queue submits this verdict as the pull-request review — `approve` → `APPROVE`,
+`request-changes` → `REQUEST_CHANGES`, `commented` → `COMMENT`, `not-posted` → nothing — and records
+the review's URL on its entry, so `comment_url` in the record stays empty.
+
 - `labels` is the de-duplicated set of labels from `standards.md` that this review actually raised.
   A fixed vocabulary makes recurrence a `GROUP BY`, not a text search:
   `jq -r .labels[] "$REVIEW_LOG" | sort | uniq -c | sort -rn`.
@@ -1117,7 +1127,7 @@ When a test is genuinely impractical, the fix still ships and the reason is reco
 
 **Re-read the discussion thread before presenting.** The review ran for 45–90 minutes, so the author may have replied while it did — re-run the `issues/<number>/comments` read from step 3 and compare the timestamps with the context file. If a reply has answered an outstanding question or corrected a point, close or amend that finding in the report before presenting it. A review that arrives asking about something already answered on the PR spends the author's time and shows the conversation was never opened.
 
-**Re-read the pull request's state too: a review can outlive its PR.** The gate waits on a human, and that wait has no upper bound — a small PR can merge overnight while the report still reads as "waiting for post approval". Run `gh pr view <number> --repo <owner/repo> --json state,mergedAt,headRefOid` beside the thread read, and compare it with the head held in the context file. If the state is no longer `OPEN`, **stop at the gate**: post nothing, push nothing, and say plainly what happened. There is nothing left to approve; GitHub froze `headRefOid` at the merge and deleted the head branch, so a push now recreates a branch belonging to no pull request and strands the review's commits on it. Record the review with the verdict `not-posted`, and ask how to re-home the work — a follow-up PR from the same commit is usually the cheapest.
+**Re-read the pull request's state too: a review can outlive its PR.** The gate waits on a human, and that wait has no upper bound — a small PR can merge overnight while the report still reads as "waiting for post approval". Run `gh pr view <number> --repo <owner/repo> --json state,mergedAt,headRefOid` beside the thread read, and compare it with the head held in the context file. If the state is no longer `OPEN`, **stop**: post nothing, push nothing, and say plainly what happened (in `post` mode the verdict is `not-posted`). There is nothing left to approve; GitHub froze `headRefOid` at the merge and deleted the head branch, so a push now recreates a branch belonging to no pull request and strands the review's commits on it. Record the review with the verdict `not-posted`, and ask how to re-home the work — a follow-up PR from the same commit is usually the cheapest.
 
 **Write the full report contents as your actual response text** — copy the Markdown directly into what you say to the user. Do NOT summarize it. Do NOT just read it into a tool output block and describe it. The user reads the report inline.
 
@@ -1140,15 +1150,15 @@ Then ask: "Post it? Revise something? Don't post?" — and act on the answer:
 1. Every finding that was fixed inline (step 10/11) has been updated in the report body — not just the Bottom line. If a 🟡 finding was fixed, its text should now say ✅ (fixed) or be removed entirely. A report that still says "🟡 **X is broken**" in the body but shows 🟢 **APPROVE** in the Bottom line will confuse the PR author.
 2. The Bottom line verdict matches the remaining findings. If all 🟡/🔴 findings were fixed inline, the Bottom line should be 🟢 APPROVE and the body should contain no unresolved warnings.
 3. Nothing in the report asks a question the author has answered in the discussion thread since the report was assembled — re-check that thread, as step 12 does. The user's read of the report takes time too, and an author can reply in the meantime; amend the report body before posting.
-4. **The pull request is still open.** The gate waits on a human, so hours can pass between the assembly and the post. Re-run `gh pr view <number> --repo <owner/repo> --json state,mergedAt` and, if the state is no longer `OPEN`, stop and report instead of posting: a verdict on a merged PR contradicts the merge that already happened, and inline commits pushed now recreate the branch GitHub deleted at the merge.
+4. **The pull request is still open.** The gate waits on a human, so hours can pass between the assembly and the post. Re-run `gh pr view <number> --repo <owner/repo> --json state,mergedAt` and, if the state is no longer `OPEN`, stop and report instead of posting (in `post` mode record `not-posted`): a verdict on a merged PR contradicts the merge that already happened, and inline commits pushed now recreate the branch GitHub deleted at the merge.
 
 If there is a mismatch, fix the report body first, then post.
 
 **A request for changes asks for the tests alongside the fixes it asks for in production code.** Section 7 names each test, its file and its assertion, and step 11.5 fixes the order; say in the review body that the test for a production-code finding comes with the fix, and that a fix landing without one leaves the suite as blind as it was. Prose-only findings need no test — do not pad the review with synthetic ones. Lead the requested-changes section with the tests, then the code changes.
 
-**A self-authored pull request can carry no verdict, so it is posted as a comment review.** GitHub refuses both verdicts on a pull request you authored — `--request-changes` fails with `GraphQL: Review Can not request changes on your own pull request`, and `--approve` fails the same way. This is not an edge case in a solo repository: it is *every* review of the operator's own work, which is most of them.
+**A self-authored pull request can carry no verdict.** GitHub refuses both verdicts on a pull request the posting identity authored — `--request-changes` fails with `GraphQL: Review Can not request changes on your own pull request`, and `--approve` fails the same way. That is present mode in a solo repository: *every* review of the operator's own work, which is most of them. In `post` mode the posting identity is the queue's GitHub App, which is never the pull request's author, so a verdict is always expressible there — but the identity check still runs, because the report's green line depends on it (`NO BLOCKERS`, step 6, when the reviewer is the author).
 
-So the reviewer's identity is checked before either mode posts, and a match posts the report as a **comment review** instead: the same body, in the Reviews section, with no state. The Bottom line still carries the finding — its green line reads `NO BLOCKERS` rather than `APPROVE` (step 6), because the reviewer is the author — and a banner line says why the state is absent, because a reader who sees no verdict state must be told the omission is GitHub's, not the review's.
+So the reviewer's identity is checked before either mode delivers, and in present mode a match posts the report as a **comment review** instead: the same body, in the Reviews section, with no state. The Bottom line still carries the finding — its green line reads `NO BLOCKERS` rather than `APPROVE` (step 6), because the reviewer is the author — and a banner line says why the state is absent, because a reader who sees no verdict state must be told the omission is GitHub's, not the review's.
 
 ```bash
 [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "XDG_RUNTIME_DIR is not set — review artefacts live under it and there is no fallback" >&2; exit 2; }
@@ -1159,9 +1169,10 @@ lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 [ "$(lower "$AUTHOR")" = "$(lower "$VIEWER")" ] && echo self-authored || echo reviewer-differs
 ```
 
-The check belongs before the mode branch, not inside it, because neither mode can post a verdict and neither should discover that from a failed API call. **A comment review changes only the state, never the obligation:** a green Bottom line still requires step 14's issues to exist before it is posted, and on a self-authored pull request that line reads `NO BLOCKERS`, not `APPROVE`, so nothing downstream can mistake it for permission. A report with warnings still reads as the request for changes it is.
+The check belongs before the mode branch: whoever holds the posting token should not discover GitHub's restriction from a failed API call. **A comment review changes only the state, never the obligation:** a green Bottom line still requires step 14's issues to exist before it is posted, and on a self-authored pull request that line reads `NO BLOCKERS`, not `APPROVE`, so nothing downstream can mistake it for permission. A report with warnings still reads as the request for changes it is.
 
-Determine the review state from the report's Bottom line, then post.
+Determine the review state from the report's Bottom line, then deliver it: present mode posts from the block below; in `post` mode the queue submits the review from the record's verdict.
+
 
 **`present` mode** — a human has read it and said post, so the verdict is theirs too:
 
@@ -1189,37 +1200,11 @@ else
 fi
 ```
 
-**`post` mode** — a comment, never `--approve` and never `--request-changes`. An automated first pass has not earned a verdict on someone's merge, and a review that blocks a merge with nobody standing behind it is worse than a comment the author can read and judge:
+**`post` mode** — the skill writes the report and the record line; the queue submits the review. From the record's verdict the queue submits `approve` as a GitHub `APPROVE` review, `request-changes` as a `REQUEST_CHANGES` review and `commented` as a `COMMENT` review with no state (`not-posted` submits nothing). The report at `$REVIEW_DIR/report.md` is the entire review body — the queue adds its hidden head marker and does the write. So in `post` mode do not post a comment, do not call `gh pr review`, do not create a `comment.md`, and never prepend an "automated review, not a final review" banner: the review carries the verdict its report chose.
 
-```bash
-[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "XDG_RUNTIME_DIR is not set — review artefacts live under it and there is no fallback" >&2; exit 2; }
-REVIEW_DIR="$XDG_RUNTIME_DIR/pr-review/<owner>-<repo>/<number>"
-REPORT_FILE="$REVIEW_DIR/report.md"
-PR_HEAD_SHA='<PR_HEAD_SHA>'   # its own shell: the marker names the sha this comment belongs to
-MARKER="<!-- pr-review:${PR_HEAD_SHA} -->"
-COMMENT_FILE="$REVIEW_DIR/comment.md"
-{
-  printf '%s\n\n' '**Automated review — not a final review.** This is an automated first pass, posted while no reviewer was available to read it beforehand. It is a comment: it is not an approval and not a request for changes, and it neither blocks nor unblocks the merge. Expect a human follow-up; treat the findings as a starting point.'
-  cat "$REPORT_FILE"
-  printf '\n%s\n' "$MARKER"
-} > "$COMMENT_FILE"
+**The reviewed head is what the review binds to.** Where the present-mode block substitutes `PR_HEAD_SHA`, use the merge commit's sha when step 2a kept a merge resolving a conflict, and the PR's own head sha otherwise — the same sha step 9.6 recorded. A re-review of that reviewed head updates the existing review rather than submitting a second. Hold the URL present mode prints as `COMMENT_URL` for the record (step 9.6); in `post` mode the queue records the review URL on its own entry. **If a present-mode post fails, fail the run out loud** — a review that reviewed and did not post is a failed run, not a quiet one, and a dispatcher told it succeeded on one will never notice.
 
-# One comment per head SHA: a re-review of the same commit edits what is already
-# there rather than adding a second.
-EXISTING_ID=$(gh api "repos/<owner/repo>/issues/<number>/comments" --paginate \
-  | jq -r --arg m "$MARKER" '.[] | select(.body | contains($m)) | .id' | tail -1)
-
-if [ -n "$EXISTING_ID" ]; then
-  jq -n --rawfile body "$COMMENT_FILE" '{body:$body}' \
-    | gh api -X PATCH "repos/<owner/repo>/issues/comments/$EXISTING_ID" --input - --jq .html_url
-else
-  gh pr comment <number> --repo <owner/repo> --body-file "$COMMENT_FILE"
-fi
-```
-
-**The marker names the reviewed head.** Where the block substitutes `PR_HEAD_SHA`, use the merge commit's sha when step 2a kept a merge resolving a conflict, and the PR's own head sha otherwise — the same sha step 9.6 recorded. A re-review of that reviewed head edits the existing comment rather than adding a second. Hold the URL it prints as `COMMENT_URL` for the record (step 9.6). **If the post fails, fail the run out loud** — a review that reviewed and did not post is a failed run, not a quiet one, and a dispatcher told it succeeded on one will never notice.
-
-**The traffic light stays, and gains one honesty clause.** The report's Bottom line keeps its 🟢/🟡/🔴 verdict. In `post` mode the comment must also say plainly, in its first line after the banner, when the review is **partial** — a leg that died or timed out, a baseline that could not run, a suite that was absent. "One leg did not complete; these are the reviewer's findings alone" is the sentence. A clean verdict over a dead oracle is the one thing this mode must never publish.
+**The traffic light stays, and gains one honesty clause.** The report's Bottom line keeps its 🟢/🟡/🔴 verdict. In `post` mode the report itself must also say plainly, immediately after the legend line, when the review is **partial** — a leg that died or timed out, a baseline that could not run, a suite that was absent. "One leg did not complete; these are the reviewer's findings alone" is the sentence, and the verdict is `request-changes`, never `approve`. A clean approval over a dead oracle is the one thing this mode must never publish.
 
 **Sanitisation matters more here, not less.** In `present` mode a human reading the report is the last check on leaked paths, credentials, internal hostnames and half-finished reasoning. With that check removed, step 8 is load-bearing: no local paths, no artefact paths, no harness or session detail, no credentials, nothing about the machine it ran on.
 
