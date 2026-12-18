@@ -94,6 +94,18 @@ and open a PR for them; then in the main clone `git stash push -- <the dirty pat
 base. Never `reset --hard` or `checkout --` the dirty files — the edits are usually the next
 session's untracked lesson and survive only in that working tree.
 
+## Committing in a worktree
+
+- **Match the repository's commit identity.** In a clone with no repo-local `user.name`/
+  `user.email`, read the recent commits (`git log -1 --format='%an <%ae>'`) and pass the same
+  identity with `git -c user.name=... -c user.email=... commit` — global git config can name a
+  different App's bot, so commit and pull-request authorship disagree.
+- **Replacing a whole file when `write_file` refuses it as a partial or paginated read**: do not
+  retry unchanged. Replace it in one `patch` call with the whole old content as `old_string` and
+  the new content as `new_string`, or re-read it with explicit `offset=1, limit=2000` first.
+  `read_file` can redact token-like lines or flag a file it returned in full as partial, and the
+  write guard honours that.
+
 ## Stop conditions
 
 Stop and ask the operator when:
@@ -110,4 +122,8 @@ Stop and ask the operator when:
 - Do not call `git worktree add` directly in a bare-bundle checkout, except where rule 0 sends you
   there.
 - Do not call `git worktree move`; the scripts do not support moving.
-- Do not edit the skills store or the linked skill from a worktree.
+- Do not edit the skills store or the linked skill from a worktree. When a skill is repo-tracked
+  and the store symlinks to the primary clone's working tree, editing through the store path dirties
+  the main checkout and edits the wrong copy: edit the file at its worktree path and commit on the
+  branch. The live skill keeps the old content until the branch merges — that lag is expected, not a
+  failure, so verify the change in the worktree, not by loading the skill.

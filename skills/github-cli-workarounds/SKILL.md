@@ -192,6 +192,8 @@ gh api graphql -f query='
 
 - **A ticket body is a snapshot, not the current state.** Check the target repository's current branch and recent merged PRs before editing: work can land in a different repository from the tracker, whose pull requests do not close the tracker's issue, so an open ticket may already be implemented. Implement the residual gaps and say what was already in place. Where a later merged change deliberately contradicts an older acceptance criterion, keep the repo's current documented behaviour and flag the tension instead of silently reverting it.
 - **Treat named repositories and paths as hypotheses.** Confirm the clone and file exist (`git ls-files`, directory listing) before writing; a checkout path quoted in an old ticket can have moved or gone.
+- **A `Decision needed` section is not a blocker when the operator invokes implement on the ticket.** The invocation is the decision: take the recommended option — or the one the shipped code already implements — and name the option taken in the report. Such a ticket often lists options where the chosen branch is already live, so the work is aligning the documentation and pinning the behaviour with a test rather than new code.
+- **"The rule must match in three places" names files in more than one repository.** Read each named place (a spec issue body, a skill repo's `SKILL.md`/`guide.md`, this repo's `README.md`) before writing: edit only the places that disagree and say which already matched. A spec issue body named as part of the deliverable is edited in place with the fetch-patch-PATCH-read-back recipe above, through the `gh-app org api --method PATCH ... -F body=@file` wrapper.
 
 ## When to Activate This Skill
 

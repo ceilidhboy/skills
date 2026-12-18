@@ -2,8 +2,8 @@
 name: creating-pull-requests
 description: Company pull request workflow and branch policy. Use when user says "create a PR", "make a pull request", "open a PR", or when managing GitHub pull requests for company projects.
 author: Mike Scott
-version: '1.7.0'
-updated: '2026-12-15'
+version: '1.7.1'
+updated: '2026-12-17'
 ---
 
 # Creating Pull Requests
@@ -70,12 +70,22 @@ fresh branch cut from the real base instead of stacking.
 
 `develop` is used not just for developers to test features in combination, but also to allow non-technical staff within the business to preview and sign off work. Features on `develop` may be incomplete, abandoned, or never signed off. Pulling `develop` into `master` would put experimental or rejected code into production — a serious issue.
 
+## Before cutting: verify the ticket's premises
+
+- **Treat a ticket's repository, paths and current-state claims as hypotheses.** Check the tracker's
+  comments and later decisions, `git log` on the default branch, and the filesystem. A ticket can
+  name a repository the work moved away from, or predate a merged decision that retired a feature
+  the ticket still describes as current. Where the built model contradicts the ticket, implement
+  what is built and name the superseded ticket line under **Deliberate departures** in the PR body —
+  do not reproduce retired behaviour because the ticket says so.
+
 ## How to Create a PR
 
 1. Identify the correct feature branch (e.g. `feat/my-feature` or `fix/my-bugfix`), and check it was cut from the right base — see [The base](#the-base-where-a-ticket-branch-is-cut-from)
 2. Refresh the base before pushing: `git fetch origin`, then compare with `git log --oneline HEAD..origin/<base>`. If the base has moved, merge `origin/<base>` into the feature branch (never force-push), resolve any conflict on the branch, and re-run the test suite on the merged result before pushing — a branch left behind its base carries stale mergeability and proves nothing about the tree the PR will land on.
-3. Ensure the branch is pushed to GitHub
-4. Create the PR, passing the base you named in the PR body — `master` unless the project says otherwise:
+3. Confirm the commit identity matches the App that will open the PR. A clone with no repo-local `user.name`/`user.email` falls back to the global identity, which can be a different App from the one the repository's existing commits and PRs use. Compare `git log -4 --format='%an <%ae>'` with the author of a recent PR (`gh pr list --state merged --limit 1 --json author`) and, when they differ, commit as the repo's bot with `git -c user.name='<slug>[bot]' -c user.email='<id>+<slug>[bot]@users.noreply.github.com'` so commit, PR and issue authorship agree.
+4. Ensure the branch is pushed to GitHub
+5. Create the PR, passing the base you named in the PR body — `master` unless the project says otherwise:
    ```bash
    gh pr create \
      --base master \
@@ -83,8 +93,8 @@ fresh branch cut from the real base instead of stacking.
      --title '<descriptive title>' \
      --body '<summary of changes>'
    ```
-5. Verify the PR was created successfully (check the URL)
-6. **Merge the same branch into the preview branches too** — see below
+6. Verify the PR was created successfully (check the URL)
+7. **Merge the same branch into the preview branches too** — see below
 
 ### After the PR is open: merge into the preview branches
 
@@ -148,7 +158,7 @@ first, because its rules override this one.
 
 The tracker is the only record of what is finished. A ticket left open after its pull request merges blocks its dependents and sends the next session to implement finished work a second time.
 
-- **Write `Closes #<n>` in the pull request body.** GitHub closes automatically on `Closes`, `Fixes` and `Resolves` only. "Implements #<n>" and "Part of #<n>" create a cross-reference and nothing more, so the ticket stays open and reads as outstanding work.
+- **Write `Closes #<n>` in the pull request body**, or `Closes <owner>/<repo>#<n>` when the ticket lives in a different repository from the PR — GitHub honours the cross-repo keyword and closes the issue on merge. GitHub closes automatically on `Closes`, `Fixes` and `Resolves` only. "Implements #<n>" and "Part of #<n>" create a cross-reference and nothing more, so the ticket stays open and reads as outstanding work.
 - **Read the ticket's state back after the merge.** A merge is not proof the tracker moved: `gh issue view <n> --json state,closedAt`. Close it by hand when the keyword was missed.
 - **Post the comment, then close.** Name the pull request, the commit and the evidence that each acceptance criterion is met. On an already-closed ticket `gh issue close --comment` drops the comment and still exits 0, so closing first loses the reason.
 - **Closing is bookkeeping, not a push.** `gh issue close` needs no approval and is reversible; it is the other half of the ticket.
@@ -158,8 +168,8 @@ The tracker is the only record of what is finished. A ticket left open after its
 ### After the merge: prove the merged tree, then prune the branch
 
 - **Run the suite on the merged result, not on the branch.** Detached `origin/master` in the branch's own worktree — `git fetch -q origin && git switch --detach origin/master`, run the full test command, then `git worktree remove <path>`. That the files are present is not that the merged tree passes, and a repo with no CI has nothing else to say so.
-- **Delete the merged head branch, local and remote** — `git branch -d <branch>` and `gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>`. A merged branch left behind is the next session's "is this already in progress?" question, and it costs a diff to answer.
-- **`git branch -d` refuses while the local default branch is behind the merge.** A merge done on GitHub leaves local `master` older than `origin/master` and therefore not containing the branch: verify the merge commit appears in `git log --oneline origin/master`, then delete with `-D`, or fast-forward the local default first.
+- **Delete the merged head branch, local and remote** — `git branch -d <branch>` and, only after checking `git ls-remote --heads origin <branch>`, `gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>` when the remote head still exists (GitHub may auto-delete it). A merged branch left behind is the next session's "is this already in progress?" question, and it costs a diff to answer.
+- **Fast-forward the local default branch before deleting the merged branch.** A merge done on GitHub leaves local `master` older than `origin/master` and therefore not containing the branch, so `git branch -d` refuses until the parent clone has caught up. After the detached merged-tree test and `git worktree remove <path>`, from the parent clone when it is on the default branch and clean: `git fetch origin --prune`, `git merge --ff-only origin/master`, then `git branch -d <branch>`. Use `-D` only when the merge commit is verified on `origin/master` and the local default cannot fast-forward (dirty or diverged checkout — leave another session's checkout alone), because `-d` is the check that the branch truly landed.
 - **Only merged branches are litter.** An unmerged branch is work: leave it and say in the report that it is still there, rather than tidying it away.
 - **`git fetch --prune` before reporting the cleanup.** Where the repo auto-deletes merged head branches, `origin/<head>` is already gone; a "remote branch left behind" note built from stale refs reads as unfinished work.
 - **Clean up only your own checkout.** Another session may be using the operator's primary clone, so leave its `master` where it is and say in the report that it is behind.
