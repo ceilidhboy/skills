@@ -833,8 +833,8 @@ Merge the two reports into one structured document:
 
 Append a **"What's Correct"** appendix collecting every confirmed-correct item into one checklist, then the **Bottom line** verdict as the very last block:
 
-- 🟢 **APPROVE** — no blockers, no warnings, fewer than 3 ❔ minors (safe to track as follow-ups)
-- 🟡 **CONSIDER NOT APPROVING** — no hard blockers, but any 🟡 warning or 3+ ❔ minors
+- 🟢 **APPROVE** — no blockers, no warnings and no ❔ minors (nothing open to track)
+- 🟡 **CONSIDER NOT APPROVING** — no hard blockers, but any 🟡 warning or any ❔ minor
 - 🔴 **DO NOT APPROVE** — one or more 🔴 blockers
 - 🟢 **NO BLOCKERS** — the same clean finding, on a pull request the reviewer authored (`REVIEW_IS_SELF=1`): nobody may approve their own pull request, so the green line says what the check found and leaves the merge to another reviewer
 
@@ -845,7 +845,7 @@ Format (exactly one line plus a one-sentence reason):
 
 ## Bottom line
 
-🟢 **APPROVE** — no blockers, no warnings; only [N] minor nit(s), safe to track as follow-ups.
+🟢 **APPROVE** — no blockers, no warnings and no minor findings.
 
 Reason: [one sentence — the single most important factor behind the verdict]
 ```
@@ -857,7 +857,7 @@ Reason: [one sentence — the single most important factor behind the verdict]
 
 ## Bottom line
 
-🟢 **NO BLOCKERS** — no blockers, no warnings; only [N] minor nit(s), safe to track as follow-ups. Not an approval: nobody may approve their own pull request, so the merge needs another reviewer.
+🟢 **NO BLOCKERS** — no blockers, no warnings and no minor findings. Not an approval: nobody may approve their own pull request, so the merge needs another reviewer.
 
 Reason: [one sentence — the single most important factor behind the verdict]
 ```
