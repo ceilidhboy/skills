@@ -46,7 +46,8 @@ bash scripts/verify-skills.sh --mode dev
 ```
 
 > Looking for Pi-specific custom sub-agents?
-> - `agents/` in this repo — the `reviewer` and `oracle` sub-agents used by the `pr-review` skill (linked into `~/.pi/agent/agents/` by `scripts/link-skills.sh`)
+> - `agents/` in this repo — the `reviewer` and `oracle` sub-agents used by the `pr-review` skill (Pi definitions, linked into `~/.pi/agent/agents/` by `scripts/link-skills.sh`)
+> - `agents/claude/` — Claude Code versions of the same two sub-agents (reviewer `Read,Grep,Glob`; oracle adds `Bash`). Install them in `~/.claude/agents/` and link `~/.claude/skills/pr-review` to the skill; the `Socially-Free/auto-pr-review` repo's `docs/agents/claude-dispatch.md` has the exact links and measured tool list.
 > - [pi-agent-workflows](https://github.com/ceilidhboy/pi-agent-workflows) — Orchestrator-mode and delegation skills for Pi (installed via `pi install`)
 
 ## Skills

@@ -28,9 +28,9 @@ The context file (`$CTX_FILE`) is written at step 3 and read by both children. I
 
 Both children read this file first in their task. Do not duplicate its contents in the task string — reference the path. A developer's reply in the thread is the answer to the item it addresses: both legs mark such an item ✅ addressed and do not carry it forward as still open.
 
-## Launch script
+## Launch — Pi
 
-Both children are launched in one async `workflowScript` with `runs.all`:
+Pi launches both children in one async `workflowScript` with `runs.all`:
 
 ```javascript
 subagent({
@@ -51,6 +51,37 @@ Replace `<reviewer task template>` and `<oracle task template>` with the templat
 
 If no worktree was created (diff-only mode), tell both children to use `gh pr diff <number> --repo <owner/repo>` and note they will not have full codebase access.
 
+## Launch — Claude Code
+
+Claude Code has no `workflowScript` or `subagent` tool. Its subagents are agent definitions in
+`~/.claude/agents/` invoked through the `Task` tool. Two definitions are installed for this skill:
+`reviewer` (tools: `Read`, `Grep`, `Glob` — no shell) and `oracle` (tools: `Read`, `Grep`, `Glob`,
+`Bash`). A Claude subagent starts with fresh context and inherits the process cwd, which in post
+mode is the worktree the review was dispatched in.
+
+Issue **two subagent calls in one assistant message**, each with `run_in_background: false`, so
+both legs run in parallel and return their reports in the same turn (`subagent_type: "reviewer"`
+and `subagent_type: "oracle"` in Claude Code's `Task` tool, recorded as `Agent` in its 2.1.x
+stream):
+
+- `subagent_type: "reviewer"`, `description: "Reviewer leg"`, `prompt: <reviewer task template>`
+- `subagent_type: "oracle"`, `description: "Oracle leg"`, `prompt: <oracle task template>`
+
+Substitute the templates as for Pi. If no worktree exists (diff-only mode), include the
+`gh pr diff <number> --repo <owner/repo>` instruction in each prompt.
+
+Each `Task` returns that leg's final report plus a `<usage>` line carrying `duration_ms` and token
+counts, and an `agentId` in the hand-back footer. Keep both results: the skill needs each leg's
+`duration_ms` and its `ok`/`died`/`timeout` status for the review record. Claude Code has no
+per-child `timeoutMs` parameter — the legs inherit the dispatch's running cap — so leave the wave
+running rather than assuming a short default budget. If one leg returns an error or no report,
+re-dispatch **only that leg** as a fresh `Task` (or continue it with `SendMessage` using its
+`agentId` when it can be resumed) and never re-run the healthy leg.
+
 ## Note on serena grants
 
-The reviewer/oracle agent files already instruct the serena workflow and the review output shape. Their serena tool grants come from `~/.pi/agent/settings.json` → `subagents.agentOverrides` keyed by agent name — they apply to any parent; there is nothing to configure per-launch.
+The reviewer/oracle agent files already instruct the serena workflow and the review output shape.
+Under Pi their serena tool grants come from `~/.pi/agent/settings.json` → `subagents.agentOverrides`
+keyed by agent name — they apply to any parent; there is nothing to configure per-launch. Under
+Claude Code the definitions in `~/.claude/agents/` carry their own tool lists and no serena grant:
+the queue dispatches with `--strict-mcp-config`, so no MCP server (serena included) is connected.

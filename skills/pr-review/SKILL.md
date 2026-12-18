@@ -5,7 +5,9 @@ description: Review a GitHub pull request by orchestrating reviewer + oracle sub
 
 # PR Review
 
-You are the orchestrator of the PR review. You run the `reviewer` and `oracle` sub-agents directly as your own children — there is no intermediate review agent. This flat shape is intentional: both children appear in your fleet with live per-child detail (model, context mode, tool/token/elapsed counters, current activity), so a working-but-slow child is distinguishable from a stuck one, and a stuck leg can be steered or re-dispatched individually without losing the other leg's work. Never reintroduce a wrapper agent for this flow.
+You are the orchestrator of the PR review. You run the `reviewer` and `oracle` sub-agents directly as your own children — there is no intermediate review agent. This flat shape is intentional: both legs start with fresh context and read one shared context file, and each can be re-dispatched individually without losing the other leg's work. Under Pi both children appear in your fleet with live per-child detail (model, context mode, tool/token/elapsed counters, current activity), so a working-but-slow child is distinguishable from a stuck one, and a stuck leg can be steered or re-dispatched individually. Under Claude Code both run as parallel Task subagents and return their reports when finished. Never reintroduce a wrapper agent for this flow.
+
+**Shell state differs by runtime.** Under Pi each Bash call is its own shell — set every variable again. Claude Code's Bash tool keeps the working directory between calls: a `cd docs/plan` in one command moves the next one, so relative reads can fail against the wrong directory. The blocks below re-anchor with `cd "${WORKTREE_PATH:-$PWD}"` or absolute paths; ad-hoc commands should do the same rather than relying on a previous `cd`.
 
 **Before starting any review, read `guide.md`** — it contains hard-won lessons and constraints that prevent real failures (timeout budgets, context mode, baseline rules). This is not optional. `GLOSSARY.md` beside it fixes the vocabulary — leg, finding, disposition, verdict, split — and
 names the words not to use for each. Use its terms in the report, in the record and in anything you post,
@@ -93,6 +95,8 @@ printf '%s\t%s\n' <name> "$(date +%s%3N)" >> "$SPLITS"
 | `t4` | when the report is final and ready to deliver — before step 12 in present mode, or immediately before the final answer in post mode | delivered ready (report written; no human wait) |
 
 Emit `t0` now. Then emit each remaining stamp **at the step named**, as that phase ends.
+
+**Claude Code has no async launch return:** under Claude Code's blocking subagent calls (`run_in_background: false`), stamp `legs_start` immediately before issuing the two subagent calls (one Bash call) and `legs_end` immediately after both results arrive. Under Pi the async launch returns immediately and the ordering above applies unchanged.
 
 If a phase genuinely did not happen — a leg died, the review was not posted — stamp the moment you
 decided that. A `legs_end` recorded at the instant you gave up on a leg is true and useful; a stamp
@@ -740,10 +744,10 @@ that has none never reaches the report at all.
 
 ### 3. Gather PR metadata, the whole conversation, and previous review history
 
-Pass both children the path to the committed standards file:
+Pass both children the path to the committed standards file. Claude Code reports the skill's base directory on activation (`Base directory for this skill: ...`); under Pi the skill lives at `~/.agents/skills/pr-review`. Both put `standards.md` in that directory:
 
 ```bash
-STANDARDS_FILE="$(dirname "$0")/standards.md"   # skills/pr-review/standards.md
+STANDARDS_FILE="<the skill's base directory>/standards.md"   # e.g. ~/.claude/skills/pr-review/standards.md or ~/.agents/skills/pr-review/standards.md
 ```
 
 It fixes severity (🔴 / 🟡 / ❔) and owns the finding-label vocabulary. It is read by reference, not
@@ -782,19 +786,23 @@ It contains: PR number/repo, title, description, file manifest, commit list, bas
 
 ### 4. Launch reviewer and oracle in parallel
 
-**Read `children.md` now** — it contains the exact task templates for both agents and the launch script.
+**Read `children.md` now** — it contains the exact task templates for both agents and the launch instructions for each runtime.
 
-Launch both as direct children in **one async `workflowScript`** with `runs.all`. Both use `context: "fresh"`, `cwd: $WORKTREE_PATH`, and an explicit generous `timeoutMs`. Task text references the shared context file rather than duplicating it.
+**Pi** (the `subagent` tool is available): launch both as direct children in **one async `workflowScript`** with `runs.all`, using the Pi block in `children.md`. Both use `context: "fresh"`, `cwd: $WORKTREE_PATH`, and an explicit generous `timeoutMs`. Task text references the shared context file rather than duplicating it.
+
+**Claude Code** (the `Task` tool is available — in Claude Code 2.1.x its stream records the delegated call as `Agent` — with `reviewer` and `oracle` agent definitions in `~/.claude/agents/`): issue **two calls in one assistant message** with `run_in_background: false` on each, so both run in parallel and return their reports together in that turn — `subagent_type: "reviewer"` and `subagent_type: "oracle"`, each with its task template from `children.md`. (Leaving `run_in_background` to its default starts background agents and returns task ids instead of the leg reports; that is outside this shape.) Custom subagents start with fresh context and inherit the process cwd (`$WORKTREE_PATH`), so the legs run in parallel against the worktree. Claude Code has no per-child `timeoutMs` parameter; the dispatch's running cap covers the wave. Keep each result's `<usage>` `duration_ms` and `agentId`.
 
 If no worktree was created (diff-only mode), tell both children to use `gh pr diff <number> --repo <owner/repo>` and note they will not have full codebase access.
 
 ### 5. Monitor while they run
 
-Do not block. Keep responding to the user. The two children are yours: check `subagent({ action: "status", view: "fleet" })`, tail a leg's transcript, and use `/subagents-fleet` for live per-child detail (steer `s`, stop `D`).
+**Pi:** Do not block. Keep responding to the user. The two children are yours: check `subagent({ action: "status", view: "fleet" })`, tail a leg's transcript, and use `/subagents-fleet` for live per-child detail (steer `s`, stop `D`).
 
-**Liveness signal:** a leg whose tool/turn/elapsed counters are advancing is working, even if it has produced no output for a while — a 45-minute review with test runs is normal. A leg whose counters are frozen for a long stretch may be stuck.
+**Claude Code:** The two blocking subagent calls return together when both legs finish; there is no live fleet to poll, so do not start another review while they run. Read both results when they arrive before proceeding.
 
-**Failure recovery — one leg at a time:** if a leg fails, times out, or is stopped, re-dispatch **only that leg** with the same agent and task (optionally with `resume` if its run is retained and resumable). Do not restart the healthy leg. A completed leg's output is preserved; proceed with what you have rather than burning the whole wave.
+**Liveness signal:** a leg whose tool/turn/elapsed counters are advancing is working, even if it has produced no output for a while — a 45-minute review with test runs is normal. Under Claude Code, the orchestrator's process is the sign of life: a review still waiting on its subagents is running normally until the dispatch's running cap kills it. A leg whose counters are frozen for a long stretch may be stuck.
+
+**Failure recovery — one leg at a time:** if a leg fails, times out, or is stopped, re-dispatch **only that leg** with the same agent and task (under Pi optionally with `resume` if its run is retained and resumable; under Claude Code issue a fresh `Task` for that leg alone, or continue it with `SendMessage` using its `agentId` when it is resumable). Do not restart the healthy leg. A completed leg's output is preserved; proceed with what you have rather than burning the whole wave.
 
 > **Tip:** If a leg appears stuck or fails, check `guide.md` for failure recovery guidance.
 
@@ -968,7 +976,7 @@ else
 fi
 ```
 
-`REVIEWER_MS` and `ORACLE_MS` are each leg's own elapsed time, as returned by its launch.
+`REVIEWER_MS` and `ORACLE_MS` are each leg's own elapsed time, as returned by its launch. Under Pi they come from the `subagent` launch result; under Claude Code take each value from the `<usage>` line of that leg's Task result (`duration_ms`).
 
 Two facts that make the numbers mean something:
 
@@ -1304,7 +1312,7 @@ git status --porcelain      # must be empty before any read is trusted
 
 When any of the four disagrees, repair the workspace before reading anything — check the PR head out into it, or ask the user when the switch was theirs and other work is in flight.
 
-The children's reports are in your session's context and the report/transcripts are on disk. Answer codebase questions directly, run tests the reviewer flagged, or revise the report on request. A completed leg can be resumed with `subagent({ action: "resume", id, message })` when its run is retained/resumable.
+The children's reports are in your session's context and the report/transcripts are on disk. Answer codebase questions directly, run tests the reviewer flagged, or revise the report on request. A completed leg can be resumed with `subagent({ action: "resume", id, message })` under Pi when its run is retained/resumable; under Claude Code continue its `agentId` with `SendMessage` when it is still available, otherwise dispatch a fresh subagent for that leg.
 
 ### 17. Review post-mortem (optional)
 
