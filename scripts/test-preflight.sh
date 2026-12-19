@@ -12,8 +12,9 @@
 #   artefact     - preflight.json lands in $XDG_RUNTIME_DIR/pr-review/<owner>-<repo>/<number>/,
 #                  mode 600, in a directory mode 700; an unset XDG_RUNTIME_DIR stops the run
 #                  without falling back to a temporary directory
-#   merge probe  - the head branch's remote-tracking ref is asserted before the merge, so a merge
-#                  never starts without the ref the reset needs
+#   merge step   - the head branch's remote-tracking ref is asserted before the merge; a clean
+#                  merge is kept as a new merge commit on HEAD; a branch already containing its
+#                  base is untouched; a conflict exits non-zero with MERGE_HEAD left to resolve
 #   report       - the report file is created owner-only (600) before anything is written into it
 #   single shell - every block that reads a variable this skill derives also sets it, because each
 #                  bash call is its own shell; and the three artefact paths agree
@@ -631,7 +632,7 @@ ck post_pushable_head_unchanged "$(git -C "$FX/wt" rev-parse HEAD)" "$head_befor
 ck post_pushable_origin_unchanged "$(git -C "$FX/origin.git" rev-parse refs/heads/feat/x)" "$origin_before"
 
 echo
-echo "== merge probe: the head branch's ref is asserted before the merge"
+echo "== step 2a merge: ref asserted first; clean merge kept; up-to-date untouched; conflict left open"
 # merge_run <worktree> <runtime-dir> [post|present]
 # The block is run with a trailer that prints MERGE_EXIT, because each bash call is its own shell in
 # the skill too: MERGE_EXIT only exists inside the call that produced it. PR_HEAD and PR_HEAD_SHA are
@@ -671,10 +672,53 @@ ck merge_present_exit "$rc" 3
 ck merge_present_no_artefact "$(find "$RT" -name preflight.json 2>/dev/null | wc -l)" 0
 ck merge_present_names_stop "$(grep -c 'preflight failed at head_ref' "$WORK/stderr3")" 1
 
-FX="$WORK/merge-ok"; fixture "$FX"
+# Already up to date: the branch contains its base, so the merge exits 0 without making a commit.
+FX="$WORK/merge-uptodate"; fixture "$FX"
+head_before=$(git -C "$FX/wt" rev-parse HEAD)
 out=$(merge_run "$FX/wt" "$RT")
-ck merge_ok_ran "$(grep -o 'MERGE_EXIT=[0-9]*' <<<"$out")" "MERGE_EXIT=0"
+ck merge_uptodate_exit "$(grep -o 'MERGE_EXIT=[0-9]*' <<<"$out")" "MERGE_EXIT=0"
+ck merge_uptodate_head_unchanged "$(git -C "$FX/wt" rev-parse HEAD)" "$head_before"
+ck merge_uptodate_no_second_parent "$(git -C "$FX/wt" rev-parse --verify --quiet HEAD^2 >/dev/null && echo present || echo absent)" absent
 ck merge_ok_no_artefact "$(find "$RT" -name preflight.json 2>/dev/null | wc -l)" 0
+
+# A clean merge: the base moved ahead without conflicting. The block keeps the merge commit — HEAD
+# moves to a new commit with two parents (the PR head and the base tip) and the merged tree is clean.
+FX="$WORK/merge-clean"; fixture "$FX"
+git -C "$FX/upstream" checkout -q master
+printf 'from master\n' > "$FX/upstream/from-master.txt"
+git -C "$FX/upstream" add -A && git -C "$FX/upstream" commit -qm "master moves ahead"
+master_tip=$(git -C "$FX/upstream" rev-parse master)
+head_before=$(git -C "$FX/wt" rev-parse HEAD)
+git -C "$FX/wt" config user.email test@example.com
+git -C "$FX/wt" config user.name Test
+git -C "$FX/wt" fetch -q "$FX/upstream" master:refs/remotes/origin/master
+out=$(merge_run "$FX/wt" "$RT")
+ck merge_clean_exit "$(grep -o 'MERGE_EXIT=[0-9]*' <<<"$out")" "MERGE_EXIT=0"
+ck merge_clean_new_commit "$([ "$(git -C "$FX/wt" rev-parse HEAD)" != "$head_before" ] && echo moved || echo same)" moved
+ck merge_clean_first_parent "$(git -C "$FX/wt" rev-parse HEAD^1)" "$head_before"
+ck merge_clean_second_parent "$(git -C "$FX/wt" rev-parse HEAD^2)" "$master_tip"
+ck merge_clean_head_before_shown "$(grep -c "HEAD before merge: $head_before" <<<"$out")" 1
+ck merge_clean_tree_clean "$(git -C "$FX/wt" status --porcelain)" ""
+ck merge_clean_base_present "$([ -f "$FX/wt/from-master.txt" ] && echo yes || echo no)" yes
+
+# A conflicted merge: non-zero exit, the merge left in progress for resolution (MERGE_HEAD present,
+# the conflicted path unmerged), and HEAD still the PR head.
+FX="$WORK/merge-conflict"; fixture "$FX"
+git -C "$FX/upstream" checkout -q feat/x
+printf 'head side\n' > "$FX/upstream/base.txt"
+git -C "$FX/upstream" commit -qam "head edits base.txt"
+git -C "$FX/upstream" checkout -q master
+printf 'master side\n' > "$FX/upstream/base.txt"
+git -C "$FX/upstream" commit -qam "master edits base.txt"
+git -C "$FX/wt" fetch -q "$FX/upstream" feat/x:refs/remotes/origin/feat/x master:refs/remotes/origin/master
+git -C "$FX/wt" checkout -q --detach refs/remotes/origin/feat/x
+head_before=$(git -C "$FX/wt" rev-parse HEAD)
+out=$(merge_run "$FX/wt" "$RT")
+rc_merge=$(grep -o 'MERGE_EXIT=[0-9]*' <<<"$out")
+ck merge_conflict_nonzero "$([ "$rc_merge" != "MERGE_EXIT=0" ] && [ "$rc_merge" != "MERGE_EXIT=none" ] && echo yes || echo no)" yes
+ck merge_conflict_head_unchanged "$(git -C "$FX/wt" rev-parse HEAD)" "$head_before"
+ck merge_conflict_merge_head "$(git -C "$FX/wt" rev-parse --verify --quiet MERGE_HEAD >/dev/null && echo present || echo absent)" present
+ck merge_conflict_unmerged_path "$(git -C "$FX/wt" status --porcelain -- base.txt | cut -c1-2)" "UU"
 
 echo
 echo "== step 0: the artefact directory and the split log"

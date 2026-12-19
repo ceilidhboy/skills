@@ -28,7 +28,7 @@ The skill runs in one of two modes, chosen by the caller:
 | Mode | Set by | Behaviour |
 |---|---|---|
 | `present` (default) | nothing | Review, present the report, wait, then post it as an approval or a request for changes |
-| `post` | `PR_REVIEW_MODE=post` | Review without asking, write the report and the review record; **the queue submits the report as a PR review** — `APPROVE` or `REQUEST_CHANGES` from the record's verdict (step 9.6), `COMMENT` only for `commented` — and the skill posts nothing itself. No inline fixes, no issues, no approval gate; the one commit it may make is the base merge that resolves a pre-existing conflict (step 2a), pushed to the PR branch |
+| `post` | `PR_REVIEW_MODE=post` | Review without asking, write the report and the review record; **the queue submits the report as a PR review** — `APPROVE` or `REQUEST_CHANGES` from the record's verdict (step 9.6), `COMMENT` only for `commented` — and the skill posts nothing itself. No inline fixes, no issues, no approval gate; the one commit it may make is the step 2a base merge — resolving a conflict or keeping a clean merge — pushed to the PR branch |
 
 **In post mode the report's path is a contract.** The queue reads exactly `${XDG_RUNTIME_DIR}/pr-review/<owner>-<repo>/<number>/report.md` and submits that file as the pull request's review, adding its hidden head marker; the skill writes the review there and nowhere else, and never posts it itself.
 
@@ -50,7 +50,7 @@ esac
 
 **Why the gate exists, and why `post` removes it.** Present mode exists so a human can read the report and interact — fix a finding, ask a question, revise the wording — before it goes public. A dispatcher has no such human, so the gate becomes a stall: the only answer it could ever give is "post it". `post` states that answer in advance, and changes nothing else about the review itself.
 
-**`post` mode is advisory by design — it never changes the code.** It writes no inline fixes, no pipeline commits, no issues; the queue submits the report as a GitHub pull-request review, which a maintainer can dismiss. The one write the skill may make is administrative: when the PR conflicts with its base (step 2a) it merges the base in, resolves the conflict, and pushes that merge commit, because a conflicted branch cannot be merged or reviewed as it will merge. That is what makes it safe to run unattended over a queue: the worst a mistaken or manipulated review can do is leave a wrong review or a base-merge commit the author can revert. It also means every finding stays the author's to fix — the review recommends, it never acts on them.
+**`post` mode is advisory by design — it never changes the code.** It writes no inline fixes, no pipeline commits, no issues; the queue submits the report as a GitHub pull-request review, which a maintainer can dismiss. The one write the skill may make is administrative: at step 2a it merges the base into the PR branch — resolving a conflict if one arises, or keeping a clean merge — and pushes that merge commit, so the review judges the tree the PR will merge as and a stale branch picks up whatever its base has since gained. That is what makes it safe to run unattended over a queue: the worst a mistaken or manipulated review can do is leave a wrong review or a base-merge commit the author can revert. It also means every finding stays the author's to fix — the review recommends, it never acts on them.
 
 The variable belongs to the caller. This skill defines the two values and no others, and names nothing about who is calling it.
 
@@ -145,8 +145,9 @@ Hold `REVIEW_IS_SELF`, `PR_HEAD`, `PR_BASE`, `PR_TITLE` and `PR_HEAD_SHA` for th
 the head **this review was asked to review**: the sha the caller recorded when it named one — a queue
 claims an entry at a head, and that head is what the review is for — and `headRefOid` when it named
 none. Substituting the current tip for a recorded sha would review a commit nobody asked about, so a
-caller's sha is never silently upgraded. (The one later move is the merge commit step 2a keeps when
-it resolves a conflict — from then on that commit is the reviewed head, as step 2a spells out.) If
+caller's sha is never silently upgraded. (The one later move is the base merge step 2a makes when the base has moved ahead
+— resolving a conflict or keeping a clean merge — from then on that merge commit is the reviewed
+head, as step 2a spells out.) If
 `state` is not `OPEN`: in present mode say so and confirm the user still wants a review; in `post`
 mode there is nobody to ask — write the short report saying the pull request is no longer open,
 append the one record line with verdict `not-posted` (step 9.6), and stop; the queue submits
@@ -191,7 +192,7 @@ gh pr list --repo "$REPO" --head "$PR_BASE" --state open --json number,title \
 
 A base confirmed by rung 1 to 4 is correct: **record it, with the evidence that confirmed it, in the context file and in the report** — `Base: saga/126-partner-feeds — .ai/guidelines/branch-merges.md`, or `Base: feat/x (stacked, PR #151)`. A project that documents a saga branch is not a project whose PRs are aimed wrongly, and the review has no business interrupting anybody over a base the repository itself asks for.
 
-**Carry `PR_BASE` into steps 2a and 2.5.** The conflict probe merges **the base**, not `origin/master`, and the reviewed diff is measured from the merge base with it: a saga ticket PR merges `master` into the *saga*, never into the ticket, so probing against `origin/master` would answer a question nobody asked and report a conflict the author was right not to have. Everything downstream reads `PR_BASE` for that reason, and nothing below names `master` directly.
+**Carry `PR_BASE` into steps 2a and 2.5.** Step 2a merges **the base**, not `origin/master`, and the reviewed diff is measured from the merge base with it: a saga ticket PR merges `master` into the *saga*, never into the ticket, so merging against `origin/master` would answer a question nobody asked and report a conflict the author was right not to have. Everything downstream reads `PR_BASE` for that reason, and nothing below names `master` directly.
 
 **If no rung confirmed the base:**
 
@@ -356,11 +357,11 @@ Step 16 re-checks the branch before any later read, for the same reason this ste
 
 This makes a wrong workspace visible immediately instead of surfacing 40 minutes later as bogus findings. If the announced line disagrees with the PR, stop and fix it before step 2a.
 
-### 2a. Merge the base branch into the PR branch (conflict check)
+### 2a. Merge the base branch into the PR branch
 
-Before reviewing, confirm the branch still integrates with **its base** — `master`, the project's `saga/*` branch, or a parent branch in a stack, whichever step 1.5 resolved. This catches merge conflicts early and confirms the branch merges cleanly. The merge itself is then discarded (below), because it is a probe, not a change to the PR.
+Before reviewing, merge **the PR's base** — `master`, the project's `saga/*` branch, or a parent branch in a stack, whichever step 1.5 resolved — into the PR branch, and keep the merge. The review then judges the tree the PR will actually merge as: a branch cut before the base gained something (a pipeline script, a manifest, a contract change) is brought up to date, a genuine conflict is resolved early, and integration breakage the merge exposes shows up in the review rather than after it. A branch that already contains its base merges as "Already up to date": no commit, no push, and the review runs at the PR head unchanged.
 
-The base is the branch the PR will merge into, and that is the only branch its conflicts can cost anybody anything. A saga ticket branch merges `master` into the **saga**; probing the ticket against `origin/master` would report conflicts in the very files the saga is changing, which the ticket is right not to have.
+The base is the branch the PR will merge into, and that is the only branch its conflicts can cost anybody anything. A saga ticket branch merges `master` into the **saga**; merging the ticket against `origin/master` would report conflicts in the very files the saga is changing, which the ticket is right not to have.
 
 **Fetch the latest base branch:**
 
@@ -379,9 +380,9 @@ PR_HEAD='<PR_HEAD>'
 PR_BASE='<PR_BASE>'
 PR_HEAD_SHA='<PR_HEAD_SHA>'
 
-# The remote-tracking ref the reset below needs, asserted first: a worktree added at a sha has no
-# local branch and need not have this ref, and that failure belongs here rather than after a merge
-# that then has to be undone.
+# The bail-out below resets to origin/$PR_HEAD, so assert that ref first: a worktree added at a
+# sha has no local branch and need not have this ref, and that failure belongs here rather than
+# after a merge that then has to be undone.
 git rev-parse --verify --quiet "refs/remotes/origin/$PR_HEAD" >/dev/null || {
   if [ "${PR_REVIEW_MODE:-present}" = post ]; then
     [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "XDG_RUNTIME_DIR is not set — review artefacts live under it and there is no fallback" >&2; exit 2; }
@@ -396,30 +397,25 @@ git rev-parse --verify --quiet "refs/remotes/origin/$PR_HEAD" >/dev/null || {
   printf 'preflight failed at head_ref: expected refs/remotes/origin/%s, actual none in %s\n' "$PR_HEAD" "$PWD" >&2
   exit 3
 }
+BEFORE=$(git rev-parse HEAD)
 git merge origin/"$PR_BASE" --no-edit 2>&1
 MERGE_EXIT=$?
+AFTER=$(git rev-parse HEAD)
+printf 'HEAD before merge: %s\nHEAD after merge:  %s\n' "$BEFORE" "$AFTER"
 ```
 
 **Interpret the result:**
 
 | Outcome | Action |
 |---|---|
-| The block exits 3 before merging | `refs/remotes/origin/<PR_HEAD>` is absent, so the reset would fail after the merge. Stop: the branch was never fetched into this checkout, and the merge probe cannot answer anything about it. In post mode the artefact names the assertion `head_ref`. |
-| Merge succeeds (exit 0) | The branch integrates cleanly. **Drop the merge again** (below), then proceed to step 2b. |
-| Merge conflicts | **Resolve by default** — merge the base in, resolve, verify, commit and push the merge commit, then review the merged head (below). Abort to a conflict finding only when the resolution cannot be made cleanly and confidently. |
+| The block exits 3 before merging | `refs/remotes/origin/<PR_HEAD>` is absent — the ref the bail-out below resets to. Stop: the branch was never fetched into this checkout. In post mode the artefact names the assertion `head_ref`. |
+| `MERGE_EXIT=0`, and HEAD before = HEAD after | The base is already in the branch ("Already up to date"). No merge commit, nothing to push; continue at step 2b — `PR_HEAD_SHA` is the reviewed head. |
+| `MERGE_EXIT=0`, and HEAD before ≠ HEAD after | The base merged cleanly and the merge commit is on HEAD. **Keep it:** there is nothing to resolve — go to **Push the merge and carry the merged head** below. |
+| `MERGE_EXIT` is non-zero | The merge conflicts. **Resolve by default** (below); abort to a conflict finding only when the resolution cannot be made cleanly and confidently. |
 
-**A clean merge is a probe, and is dropped before you commit anything.** When the merge succeeds without conflicts it has answered its only question — does the branch integrate with its base? — and the merge commit then has no further job. Leaving it in place is what makes the later pushes awkward: every commit the review makes sits on top of a commit the remote has never seen, and the tempting fix is to rebase your work onto the PR head to get rid of it. **Never do that** — rebase is forbidden (`guide.md`, Hard constraints). Reset instead, and do it now, while nothing of yours is committed:
+**Keep the merge.** The merge commit is the branch catching up with its base, and the review judging the result is judging what will actually land. Pushing it at step 2a (below) means every commit this review later makes sits on a published commit and pushes as an ordinary fast-forward — there is no local merge to strip away, and rebasing one away is forbidden (`guide.md`, Hard constraints). A clean merge needs no other work: the merged tree is already committed.
 
-```bash
-PR_HEAD='<PR_HEAD>'   # its own shell: the reset needs the branch named again
-git reset --hard origin/"$PR_HEAD"
-```
-
-The branch is exactly the author's head again, every commit this review makes lands on it directly, and each push is a plain fast-forward. What the clean probe contributes is the finding — "`<PR_BASE>` merges cleanly" — which belongs in the context file and the report, not a commit.
-
-Do not replace that reset with pushing the clean probe merge "because it is a fast-forward anyway": it answered a question, and it is not a change the branch needs. The one merge this step keeps is a **conflict resolution** — below.
-
-**If there are merge conflicts — resolve them, then review the merged head.**
+**If the merge conflicts — resolve it, then review the merged head.**
 
 The default is to fix the conflict, in both modes. A branch that conflicts with its base cannot be merged or accepted as it stands, and sending it back to the author only asks someone else to run the same merge. So:
 
@@ -427,11 +423,14 @@ The default is to fix the conflict, in both modes. A branch that conflicts with 
 2. **Lockfiles are regenerated, never hand-merged** (`composer.lock`, `package-lock.json`, `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`). Take the source manifest changes from both sides (`composer.json`, `package.json`), then run the install/build step for that manager so it writes the lock fresh against the merged manifests.
 3. **Verify the resolution before you keep it:** `git status --porcelain` shows no unmerged entries, and the project's pipeline runs green — the same command step 2.5 resolves and runs (`composer run-script fix`, which carries formatting, lint, types and tests). Merging the base can bring newer manifests and a lock that the workspace's installed `vendor/`/`node_modules/` predate (they were provisioned for the PR head; a base that added a dev package or an autoload mapping makes the first run fail on exactly that). When a command fails only because a package or autoload entry from the merged lock is not installed, run that manager's install step against the merged lock (`composer install`, `bun install`, `npm ci`) and run the pipeline again: those directories are untracked provider state, not code, and refreshing them to the tree under review is allowed in both modes. A command that still exits non-zero, or a tree with no pipeline to run, means the resolution is unproven: take the bail-out.
 4. **Commit the merge** — stage the resolved files (and anything the pipeline legitimately rewrote while verifying), then `git commit --no-edit` with the default merge message, which names the base. Do **not** reset to the PR head: the resolved merge is the tree the review will judge and the commit the branch needs.
-5. **Push it in `post` mode now** — the worktree is detached, so name the branch: `git push origin HEAD:refs/heads/<headRefName>`. (Present mode pushes its commits later through the normal stage-commit-push blocks, which carry the merged HEAD along with the review's fixes.) A rejected push — the branch moved while the review ran — is a bail-out: `git fetch origin <PR_HEAD>` and `git reset --hard origin/<PR_HEAD>`, and make the finding name the rejected push.
-6. **Carry the merged head as the reviewed head.** After a kept merge HEAD is no longer the sha the caller provisioned; it is the commit this review is of (`git rev-parse HEAD`). Where steps 9.6 and 13 substitute `PR_HEAD_SHA`, substitute this sha — the merge commit after a kept merge, the PR's own head sha otherwise. The context file and report name the merged head as the reviewed commit.
-7. Continue at step 2b, on the merged tree.
 
-**The bail-out — abort the merge and make the conflict a finding.** Take it when the conflict cannot be resolved cleanly and confidently (both sides rewrote the same logic differently, a binary file, a rename/delete or submodule conflict, a resolution you cannot defend), when the lock cannot be regenerated cleanly, when the verifying pipeline fails, or when the push is rejected.
+**Push the merge and carry the merged head** — after either a clean merge or a resolved conflict:
+
+1. **Push it now, in both modes** — the worktree is detached, so name the branch: `git push origin HEAD:refs/heads/<headRefName>`. The review must be of a head that exists on the remote, so the merge is published before anything is reviewed, and the recorded sha and the posted review both name a commit on the branch. A rejected push — the branch moved while the review ran — is a bail-out: `git fetch origin <PR_HEAD>` and `git reset --hard origin/<PR_HEAD>`, and make the finding name the rejected push.
+2. **Carry the merged head as the reviewed head.** After a merge commit HEAD is no longer the sha the caller provisioned; it is the commit this review is of (`git rev-parse HEAD`). Where steps 9.6 and 13 substitute `PR_HEAD_SHA`, substitute this sha — the merge commit after a merge, the PR's own head sha when the base was already up to date. The context file and report name the merged head as the reviewed commit and note that `<PR_BASE>` was merged in.
+3. Continue at step 2b, on the merged tree.
+
+**The bail-out — abort the merge and make the conflict a finding.** Take it when the conflict cannot be resolved cleanly and confidently (both sides rewrote the same logic differently, a binary file, a rename/delete or submodule conflict, a resolution you cannot defend), when the lock cannot be regenerated cleanly, when the verifying pipeline fails, or when the push is rejected (a clean merge's rejected push has no conflicted files: write `files: []` and say so in the reason).
 
 1. Put the worktree back at the PR head: `git merge --abort` while the merge is in progress, else `git reset --hard origin/<PR_HEAD>`.
 2. Write the artefact `$REVIEW_DIR/conflict.json` (directory 700, file 600) naming the base, the conflicted files, the PR head sha and why the resolution was not made or not kept:
@@ -629,8 +628,7 @@ git diff $(git merge-base HEAD origin/"$PR_BASE")..HEAD --stat
 
 `post` mode never commits the fixers' rewrites: they must not survive the run. The author's tree is
 not the review's to reformat, and a rewrite left in it would be a change nobody authorised, made by
-a process with nobody reading it. (The one commit post mode may keep is the step 2a merge that
-resolved a pre-existing conflict.) So the pipeline still runs — the baseline is the baseline in
+a process with nobody reading it. (The one commit post mode may keep is the step 2a base merge — clean or resolved.) So the pipeline still runs — the baseline is the baseline in
 both modes — the rewrites are discarded, and the drift they represented becomes a finding instead
 of a silent prose line.
 
@@ -1032,7 +1030,7 @@ printf '%s\n' "$(jq -nc \
 ```
 
 **`PR_HEAD_SHA` in the block is the reviewed head:** the PR's own head sha normally, or the merge
-commit's sha when step 2a kept a merge that resolved a conflict (step 2a, steps 4–6). The record's
+commit's sha when step 2a merged the base — cleanly or by resolving a conflict (step 2a). The record's
 `sha` is the head the review actually covered.
 
 **`verdict` is the review's decision, not the mode's.** Write `approve` only when the Bottom line is
@@ -1138,7 +1136,7 @@ Then:
 
 ### 11. Run the code quality pipeline on your changes (only if inline fixes were applied)
 
-**`post` mode never fixes anything, so this step and step 11.5 are skipped entirely.** There are no changes of its own to pipeline, no commits to push, and no red-first ordering to honour — the review reports and stops. (A step 2a conflict-resolution merge is administrative, not a fix, and is handled there.) Reading them is still worth it: they are the standard the report asks the author to meet.
+**`post` mode never fixes anything, so this step and step 11.5 are skipped entirely.** There are no changes of its own to pipeline, no commits to push, and no red-first ordering to honour — the review reports and stops. (The step 2a base merge is administrative, not a fix, and is handled there.) Reading them is still worth it: they are the standard the report asks the author to meet.
 
 After any inline fixes are committed, run the pipeline again to catch auto-fixes your changes introduced. **Re-run step 2.5's blocks — the Present mode run block, then Stage, commit and push — and do not resolve again.** The project's declaration has not changed, and the two blocks re-derive `REVIEW_DIR` and `PIPELINE` themselves, which is all a second shell needs; copying the loop here would be a second copy of the rule that has to be kept in step with the first. The snapshots are re-taken by the run block, so the stage block stages exactly what this run rewrote.
 
@@ -1157,7 +1155,7 @@ git push origin "$CURRENT_BRANCH"
 
 **Do not skip this.** An unpushed commit means the merged PR will not contain the fixes you just made — the approval is posted on code that doesn't include your changes.
 
-**If the push is rejected as non-fast-forward, or you find a local merge commit under your work, reset — never rebase.** A rebase rewrites commits, and the moment one of them is on the remote it needs a force push to land. Step 2a drops its merge commit precisely so this cannot arise; if it does anyway, get your work back onto the PR head without rewriting anything: `git reset --hard origin/"$PR_HEAD"` and cherry-pick your commits from a backup branch (a cherry-pick creates new commits, so nothing on the remote is rewritten). Never `git push --force`, and never rebase a commit that is already on the remote — merge instead.
+**If the push is rejected as non-fast-forward, reset — never rebase.** A rebase rewrites commits, and the moment one of them is on the remote it needs a force push to land. Step 2a pushed its base merge before the review went on, so the review's commits sit on the published merged head and push as an ordinary fast-forward; a rejection means the branch moved underneath the review. Get your work back onto the remote head without rewriting anything: `git fetch origin "$PR_HEAD"`, `git reset --hard origin/"$PR_HEAD"`, and cherry-pick your commits from a backup branch (a cherry-pick creates new commits, so nothing on the remote is rewritten). Never `git push --force`, and never rebase a commit that is already on the remote — merge instead.
 
 > **Same rule applies after the review is posted.** If the user asks you to fix findings on the PR branch later, treat every pipeline run the same way: check `git diff` for auto-fixed files, commit them, and push before declaring the task done. The pipeline discipline does not stop at step 13.
 
@@ -1263,7 +1261,7 @@ fi
 
 **`post` mode** — the skill writes the report and the record line; the queue submits the review. From the record's verdict the queue submits `approve` as a GitHub `APPROVE` review, `request-changes` as a `REQUEST_CHANGES` review and `commented` as a `COMMENT` review with no state (`not-posted` submits nothing). The report at `$REVIEW_DIR/report.md` is the entire review body — the queue adds its hidden head marker and does the write. So in `post` mode do not post a comment, do not call `gh pr review`, do not create a `comment.md`, and never prepend an "automated review, not a final review" banner: the review carries the verdict its report chose.
 
-**The reviewed head is what the review binds to.** Where the present-mode block substitutes `PR_HEAD_SHA`, use the merge commit's sha when step 2a kept a merge resolving a conflict, and the PR's own head sha otherwise — the same sha step 9.6 recorded. A re-review of that reviewed head updates the existing review rather than submitting a second. Hold the URL present mode prints as `COMMENT_URL` for the record (step 9.6); in `post` mode the queue records the review URL on its own entry. **If a present-mode post fails, fail the run out loud** — a review that reviewed and did not post is a failed run, not a quiet one, and a dispatcher told it succeeded on one will never notice.
+**The reviewed head is what the review binds to.** Where the present-mode block substitutes `PR_HEAD_SHA`, use the merge commit's sha when step 2a merged the base — cleanly or by resolving a conflict — and the PR's own head sha when the base was already up to date — the same sha step 9.6 recorded. A re-review of that reviewed head updates the existing review rather than submitting a second. Hold the URL present mode prints as `COMMENT_URL` for the record (step 9.6); in `post` mode the queue records the review URL on its own entry. **If a present-mode post fails, fail the run out loud** — a review that reviewed and did not post is a failed run, not a quiet one, and a dispatcher told it succeeded on one will never notice.
 
 **The traffic light stays, and gains one honesty clause.** The report's Bottom line keeps its 🟢/🟡/🔴 verdict. In `post` mode the report itself must also say plainly, immediately after the legend line, when the review is **partial** — a leg that died or timed out, a baseline that could not run, a suite that was absent. "One leg did not complete; these are the reviewer's findings alone" is the sentence, and the verdict is `request-changes`, never `approve`. A clean approval over a dead oracle is the one thing this mode must never publish.
 
