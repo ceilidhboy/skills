@@ -30,22 +30,24 @@ Both children read this file first in their task. Do not duplicate its contents 
 
 ## Launch — Pi
 
-Pi launches both children in one async `workflowScript` with `runs.all`:
+Pi launches both children in one async workflow: put the script in one fenced `js workflow` block
+in the reply itself (a fenced code block opening with ```js workflow), then call
+`subagent({ workflow: true, async: true })`. There is no `workflowScript` argument — Pi refuses it
+(keeping the script in a file and passing `workflow: "<path>.js"` also works). The script uses
+`runs.all` and returns both reports:
 
-```javascript
-subagent({
-  workflowScript: `
-    const results = await runs.all([
-      { key: 'reviewer', agent: 'reviewer', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
-        task: '<reviewer task template>' },
-      { key: 'oracle', agent: 'oracle', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
-        task: '<oracle task template>' }
-    ]);
-    return results.map(r => ({ key: r.key, output: r.output }));
-  `,
-  async: true
-})
-```
+~~~javascript
+const results = await runs.all([
+  { key: 'reviewer', agent: 'reviewer', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
+    task: '<reviewer task template>' },
+  { key: 'oracle', agent: 'oracle', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
+    task: '<oracle task template>' }
+]);
+return results.map(r => ({ key: r.key, durationMs: r.durationMs, output: r.output }));
+~~~
+
+If the `subagent` call returns an error, fix the call from what the error says and re-dispatch — a
+malformed launch is not a finished review, and settling without the legs' reports is a failed run.
 
 Replace `<reviewer task template>` and `<oracle task template>` with the templates above, substituting the actual values for `<number>`, `<owner/repo>`, `<title>`, `<CTX_FILE>`, and `<WORKTREE>`.
 
@@ -53,7 +55,7 @@ If no worktree was created (diff-only mode), tell both children to use `gh pr di
 
 ## Launch — Claude Code
 
-Claude Code has no `workflowScript` or `subagent` tool. Its subagents are agent definitions in
+Claude Code has no `workflow` launch or `subagent` tool. Its subagents are agent definitions in
 `~/.claude/agents/` invoked through the `Task` tool. Two definitions are installed for this skill:
 `reviewer` (tools: `Read`, `Grep`, `Glob` — no shell) and `oracle` (tools: `Read`, `Grep`, `Glob`,
 `Bash`). A Claude subagent starts with fresh context and inherits the process cwd, which in post
