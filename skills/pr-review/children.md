@@ -30,20 +30,26 @@ Both children read this file first in their task. Do not duplicate its contents 
 
 ## Launch — Pi
 
-Pi launches both children in one async workflow: put the script in one fenced `js workflow` block
-in the reply itself (a fenced code block opening with ```js workflow), then call
-`subagent({ workflow: true, async: true })`. There is no `workflowScript` argument — Pi refuses it
-(keeping the script in a file and passing `workflow: "<path>.js"` also works). The script uses
-`runs.all` and returns both reports:
+Pi launches both children in one async workflow: call `subagent` with `async: true`, the two
+task strings in `args`, and the script source in `options.script` — pass the script source directly
+in the call; do not depend on a fenced js workflow block in the reply text, which on this host
+reaches the session without code blocks and makes the call fail ("no js workflow block reached
+it"). There is no `workflowScript` argument — Pi refuses it (`workflow: "<absolute path>.js"`
+pointing at a script file also works). The script uses `runs.all` over `args.reviewerTask` /
+`args.oracleTask` and returns both reports:
 
 ~~~javascript
-const results = await runs.all([
-  { key: 'reviewer', agent: 'reviewer', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
-    task: '<reviewer task template>' },
-  { key: 'oracle', agent: 'oracle', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000,
-    task: '<oracle task template>' }
+subagent({
+  async: true,
+  args: { reviewerTask: '<reviewer task template>', oracleTask: '<oracle task template>' },
+  options: {
+    script: `const results = await runs.all([
+  { key: 'reviewer', agent: 'reviewer', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000, task: args.reviewerTask },
+  { key: 'oracle', agent: 'oracle', context: 'fresh', cwd: '<WORKTREE>', timeoutMs: 7_200_000, task: args.oracleTask }
 ]);
-return results.map(r => ({ key: r.key, durationMs: r.durationMs, output: r.output }));
+return results.map(r => ({ key: r.key, durationMs: r.durationMs, output: r.output }));`
+  }
+})
 ~~~
 
 If the `subagent` call returns an error, fix the call from what the error says and re-dispatch — a
