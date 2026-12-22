@@ -41,7 +41,8 @@ _Avoid_: style noise, formatting error, lint failure
 
 **Preflight failure**:
 The file `preflight.json` written when an assertion about the workspace or the head branch's remote-tracking ref fails
-in post mode, naming the assertion, what it expected, what it found and the head sha. It is how a
+in post mode, naming the assertion, what it expected, what it found and the head sha — plus a
+`remedy` where the refusal knows one. It is how a
 caller learns that a review did not happen; the run exits non-zero immediately after writing it, and
 present mode — where a human is reading — stops with the message and writes no file.
 _Avoid_: error log, failure report, diagnostics, preflight error

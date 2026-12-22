@@ -82,7 +82,7 @@ printf '  0: %s lines, preflight: %s lines, 2a: %s lines\n' \
 # file and a subshell's failure would be swallowed. A block carrying a placeholder this function does
 # not know is substituted in the block before it is passed here.
 fill() {
-  local repo="${2:-Owner/Repo}" branch="${3:-feat/x}" sha="${4:-${HEAD_SHA:-deadbeef}}" out left
+  local repo="${2:-Owner/Repo}" branch="${3:-feat/x}" sha="${4:-${HEAD_SHA:-deadbeef}}" base="${5:-master}" out left
   out=$(sed -e "s|^REPO='<owner/repo>'|REPO='$repo'|" \
             -e "s|^HEAD_BRANCH='<PR_HEAD>'|HEAD_BRANCH='$branch'|" \
             -e "s|^HEAD_SHA='<PR_HEAD_SHA>'|HEAD_SHA='$sha'|" \
@@ -90,7 +90,7 @@ fill() {
             -e "s|^PR_HEAD_SHA='<PR_HEAD_SHA>'|PR_HEAD_SHA='$sha'|" \
             -e "s|^CURRENT_BRANCH='<PR_HEAD>'|CURRENT_BRANCH='$branch'|" \
             -e "s|^PR=<number>|PR=7|" \
-            -e "s|^PR_BASE='<PR_BASE>'|PR_BASE='master'|" \
+            -e "s|^PR_BASE='<PR_BASE>'|PR_BASE='$base'|" \
             -e 's|<owner>-<repo>|Owner-Repo|g' \
             -e 's|<number>|7|g' \
             <<<"$1")
@@ -167,6 +167,9 @@ case_run() { # label fixture expected-assertion
   ck "$label/expected_named" "$([ -n "$(field "$a" expected)" ] && echo yes || echo no)" yes
   ck "$label/actual_named"   "$([ -n "$(field "$a" actual)" ] && echo yes || echo no)" yes
   ck "$label/head_sha" "$(field "$a" head_sha)" "$(head_sha "$fx")"
+  # No known remedy for these assertions: the key is omitted rather than invented.
+  ck "$label/no_remedy" "$(jq -e 'has("remedy") | not' "$a" >/dev/null 2>&1 \
+    && echo omitted || echo present)" omitted
   ck "$label/stderr_names" "$(grep -c "preflight failed at $want" "$WORK/stderr")" 1
   rm -rf "$RT/pr-review"
 }
@@ -289,6 +292,9 @@ ck artefact_dir_mode "$(stat -c %a "$RT2/pr-review/Owner-Repo/7")" 700
 ck artefact_is_json "$(jq -e 'has("assertion") and has("expected") and has("actual") and has("head_sha")' \
   "$(artefact "$RT2")" >/dev/null 2>&1 && echo yes || echo no)" yes
 ck stale_replaced "$(field "$(artefact "$RT2")" assertion)" remote
+# An assertion with no known remedy omits the key rather than inventing one.
+ck artefact_no_remedy "$(jq -e 'has("remedy") | not' "$(artefact "$RT2")" >/dev/null 2>&1 \
+  && echo omitted || echo present)" omitted
 
 echo
 echo "== post mode: an unset XDG_RUNTIME_DIR stops the run, with no fallback"
@@ -398,7 +404,7 @@ flight_artefact() { printf '%s/pr-review/Owner-Repo/7/preflight.json' "$1"; }
 # block's own exit status in $WORK/resolve.rc and its output in $WORK/resolve.out
 resolved() {
   rm -rf "$RT5/pr-review"
-  fill "$RESOLVE" Owner/Repo feat/x "$(head_sha "$1")" > "$WORK/resolve.sh"
+  fill "$RESOLVE" Owner/Repo feat/x "$(head_sha "$1")" "${3:-master}" > "$WORK/resolve.sh"
   ( cd "$1/wt" && XDG_RUNTIME_DIR="$RT5" PR_REVIEW_MODE="${2:-present}" bash "$WORK/resolve.sh" ) \
     > "$WORK/resolve.out" 2>&1
   echo $? > "$WORK/resolve.rc"
@@ -433,6 +439,10 @@ ck nofix_expected "$(field "$(flight_artefact "$RT5")" expected)" \
 ck nofix_actual "$(field "$(flight_artefact "$RT5")" actual)" "ci:check, lint, pint, types:check"
 ck nofix_head "$(field "$(flight_artefact "$RT5")" head_sha)" "$(head_sha "$FX")"
 ck nofix_artefact_mode "$(stat -c %a "$(flight_artefact "$RT5")")" 600
+# Neither the branch's tree nor the base declares a fix script: the remedy is a project change,
+# never a merge.
+ck nofix_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "add a fix script to composer.json — this project declares no code quality pipeline, and no branch merge supplies one"
 
 # Present mode stops with the message and writes no file: a human is reading, exactly as preflight
 # does when an assertion fails there.
@@ -440,6 +450,8 @@ P=$(resolved "$FX" present)
 ck nofix_present_exit "$(cat "$WORK/resolve.rc")" 3
 ck nofix_present_no_artefact \
   "$([ -f "$(flight_artefact "$RT5")" ] && echo present || echo absent)" absent
+ck nofix_present_names_remedy \
+  "$(grep -c 'remedy: add a fix script to composer.json' "$WORK/resolve.out")" 1
 
 # No composer.json at all is the same failure with a different sentence, not a different outcome.
 FX="$WORK/pipe-nocomposer"; fixture "$FX"
@@ -451,6 +463,53 @@ ck nocomposer_exit "$(cat "$WORK/resolve.rc")" 3
 ck nocomposer_nothing_resolved "$(grep -c . <<<"$P")" 0
 ck nocomposer_names_it "$(grep -c "no composer.json in $FX/wt" "$WORK/resolve.out")" 1
 ck nocomposer_actual "$(field "$(flight_artefact "$RT5")" actual)" "no composer.json in $FX/wt"
+ck nocomposer_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "add composer.json with a fix script — this project declares no code quality pipeline, and no branch merge supplies one"
+
+# The base declares the fix script and the branch's tree does not: the refusal names the merge that
+# brings the pipeline in — the branch predates it rather than the project lacking one.
+FX="$WORK/pipe-basefix"
+pipeline_fixture "$FX" '{"scripts":{"lint":["pint"]}}'
+git -C "$FX/upstream" checkout -q master
+printf '{"scripts":{"fix":["pint"]}}\n' > "$FX/upstream/composer.json"
+git -C "$FX/upstream" add -A && git -C "$FX/upstream" commit -qm "master declares fix"
+git -C "$FX/wt" fetch -q "$FX/upstream" master:refs/remotes/origin/master
+P=$(resolved "$FX" post)
+ck basefix_exit "$(cat "$WORK/resolve.rc")" 3
+ck basefix_nothing_resolved "$(grep -c . <<<"$P")" 0
+ck basefix_assertion "$(field "$(flight_artefact "$RT5")" assertion)" pipeline
+ck basefix_keys "$(jq -e 'has("assertion") and has("expected") and has("actual") and has("head_sha")' \
+  "$(flight_artefact "$RT5")" >/dev/null 2>&1 && echo yes || echo no)" yes
+ck basefix_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "merge origin/master into the branch and re-run the review — the base's tree declares the fix script this branch lacks"
+ck basefix_remedy_in_stderr "$(grep -c 'remedy: merge origin/master into the branch and re-run the review' "$WORK/resolve.out")" 1
+
+# A branch with no composer.json at all, whose base declares the fix script, still gets the merge
+# remedy — the missing pipeline is the base's to bring in.
+git -C "$FX/wt" rm -q composer.json && git -C "$FX/wt" commit -qm "drop composer.json"
+P=$(resolved "$FX" post)
+ck basefix_nocomposer_exit "$(cat "$WORK/resolve.rc")" 3
+ck basefix_nocomposer_actual "$(field "$(flight_artefact "$RT5")" actual)" "no composer.json in $FX/wt"
+ck basefix_nocomposer_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "merge origin/master into the branch and re-run the review — the base's tree declares the fix script this branch lacks"
+
+# The remedy reads the PR's base, never origin/master: a saga base without the fix gets the project
+# remedy even though master has it, and a saga base with it is the base the remedy names.
+FX="$WORK/pipe-otherbase"
+pipeline_fixture "$FX" '{"scripts":{"lint":["pint"]}}'
+git -C "$FX/upstream" checkout -q master
+git -C "$FX/upstream" branch -q saga/old
+printf '{"scripts":{"fix":["pint"]}}\n' > "$FX/upstream/composer.json"
+git -C "$FX/upstream" add -A && git -C "$FX/upstream" commit -qm "master declares fix"
+git -C "$FX/upstream" branch -q saga/new master
+git -C "$FX/wt" fetch -q "$FX/upstream" \
+  master:refs/remotes/origin/master saga/old:refs/remotes/origin/saga/old saga/new:refs/remotes/origin/saga/new
+P=$(resolved "$FX" post saga/old)
+ck otherbase_old_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "add a fix script to composer.json — this project declares no code quality pipeline, and no branch merge supplies one"
+P=$(resolved "$FX" post saga/new)
+ck otherbase_new_remedy "$(field "$(flight_artefact "$RT5")" remedy)" \
+  "merge origin/saga/new into the branch and re-run the review — the base's tree declares the fix script this branch lacks"
 
 FX="$WORK/pipe-bun"
 pipeline_fixture "$FX" '{"scripts":{"fix":["bun run lint"]}}'
@@ -660,6 +719,8 @@ ck merge_noip_exit "$rc" 3
 ck merge_noip_assertion "$(field "$(artefact "$RT")" assertion)" head_ref
 ck merge_noip_expected "$(field "$(artefact "$RT")" expected)" refs/remotes/origin/feat/x
 ck merge_noip_artefact_mode "$(stat -c %a "$(artefact "$RT")")" 600
+ck merge_noip_no_remedy "$(jq -e 'has("remedy") | not' "$(artefact "$RT")" >/dev/null 2>&1 \
+  && echo omitted || echo present)" omitted
 ck merge_never_ran "$(git -C "$FX/wt" rev-list --count HEAD)" "$before_commits"
 ck merge_no_merge_head "$(git -C "$FX/wt" rev-parse --verify --quiet MERGE_HEAD >/dev/null && echo present || echo absent)" absent
 ck merge_stderr_names "$(grep -c 'preflight failed at head_ref' "$WORK/stderr3")" 1

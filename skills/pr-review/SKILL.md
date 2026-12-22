@@ -217,8 +217,10 @@ announcement — is present mode's.
 
 Each assertion is a fact about the tree the review is about to read, and each failure names what was
 wanted and what was found in `preflight.json`, so a wrong tree stops the run at the front instead of
-becoming forty minutes of findings about somebody else's branch. Exit status is 3 for a failed
-assertion and 2 for a missing `XDG_RUNTIME_DIR`.
+becoming forty minutes of findings about somebody else's branch. A refusal that can name a remedy
+writes it as an optional `remedy` string beside those four keys; every other assertion omits the
+field rather than inventing one. Exit status is 3 for a failed assertion and 2 for a missing
+`XDG_RUNTIME_DIR`.
 
 ```bash
 # Fill in the four values resolved above, then run the block as one shell call.
@@ -491,7 +493,10 @@ how a project gets reviewed weekly without anyone noticing it has no pipeline at
 development pipeline, and the whole point of one is to fail fast: the missing script is a defect in
 the project, it surfaces the first time a PR is reviewed, and it is fixed in minutes. Filling the gap
 so the review can carry on turns that into slow, silent rot — the failure does not go away, it goes
-underground. So: no `fix` script, no review.
+underground. So: no `fix` script, no review. The refusal names a remedy where it knows one:
+when the base declares `fix` and the branch's tree does not, the branch predates the pipeline
+and the remedy is to merge the base in and re-run; when neither declares it, the remedy is the
+project change of adding the script.
 
 #### Resolve the pipeline, or stop
 
@@ -508,6 +513,7 @@ mkdir -p "$REVIEW_DIR" && chmod 700 "$REVIEW_DIR"
 PIPELINE="$REVIEW_DIR/pipeline.tsv"
 : > "$PIPELINE"
 PR_HEAD_SHA='<PR_HEAD_SHA>'   # its own shell: the refusal names the head it was asked to review
+PR_BASE='<PR_BASE>'           # its own shell: the remedy names the base when only the base declares fix
 
 # A formatter is named from the commands the script actually invokes: composer's `@script` references
 # resolve inside composer.json, and a package manager's `run` with a script name resolves in package.json.
@@ -542,12 +548,24 @@ else
   else
     DECLARED="no composer.json in $PWD"
   fi
-  printf 'HARD STOP — this project declares no `fix` script, so it has no code quality pipeline to run.\n  found: %s\n  expected: a composer.json script named `fix` that runs formatting, linting, tests and type-checks\nFix the project, not the review: the review has no substitute for its pipeline and will not assemble one.\n' "$DECLARED" >&2
+  # The remedy the refusal can name: a branch that merely predates its base's pipeline needs the
+  # base merged in; a project that declares no fix anywhere needs the script added. Never a merge
+  # for the second — no base carries the script.
+  PROJECT_REMEDY="this project declares no code quality pipeline, and no branch merge supplies one"
+  if git show "origin/$PR_BASE:composer.json" 2>/dev/null \
+    | jq -e '(.scripts // {}) | has("fix")' >/dev/null 2>&1; then
+    REMEDY="merge origin/$PR_BASE into the branch and re-run the review — the base's tree declares the fix script this branch lacks"
+  elif [ -f composer.json ]; then
+    REMEDY="add a fix script to composer.json — $PROJECT_REMEDY"
+  else
+    REMEDY="add composer.json with a fix script — $PROJECT_REMEDY"
+  fi
+  printf 'HARD STOP — this project declares no `fix` script, so it has no code quality pipeline to run.\n  found: %s\n  expected: a composer.json script named `fix` that runs formatting, linting, tests and type-checks\n  remedy: %s\nFix the project, not the review: the review has no substitute for its pipeline and will not assemble one.\n' "$DECLARED" "$REMEDY" >&2
   if [ "${PR_REVIEW_MODE:-present}" = post ]; then
     jq -nc --arg assertion pipeline \
       --arg expected 'a composer.json script named fix, running the project code quality pipeline' \
-      --arg actual "$DECLARED" --arg head_sha "$PR_HEAD_SHA" \
-      '{assertion:$assertion,expected:$expected,actual:$actual,head_sha:$head_sha}' > "$REVIEW_DIR/preflight.json"
+      --arg actual "$DECLARED" --arg head_sha "$PR_HEAD_SHA" --arg remedy "$REMEDY" \
+      '{assertion:$assertion,expected:$expected,actual:$actual,head_sha:$head_sha,remedy:$remedy}' > "$REVIEW_DIR/preflight.json"
     chmod 600 "$REVIEW_DIR/preflight.json"
   fi
   exit 3
