@@ -34,6 +34,35 @@ A failure for the wrong reason cannot be fixed by implementing the feature, so
 it will not go green and you will be forced to look at it. Reading the failure
 is how you satisfy the gate, not a separate discipline.
 
+## Gate 1 for a bug that escaped the suite
+
+A bug found outside the suite — a live run, a deploy, a user report — means the
+suite had a gap. The gate still applies to the fix, and the gap is the first
+thing to close.
+
+1. **Write the test the suite was missing against the code as it is now**,
+   before the fix. It must assert what the real system actually does — the
+   server's refusal, the returned value, the recorded request — not what the
+   test double assumed. Run it against the unfixed code and watch it fail for
+   the bug's reason. Only then fix.
+2. **Do not count a red manufactured by tightening a double afterwards.** When
+   the suite stayed green because a fake accepted what the real system refuses
+   (a flag range, an enum, a required key, a pagination ceiling), tightening
+   the fake to match the real contract **and** adding an assertion on the
+   request or behaviour itself are two separate jobs: the first makes the class
+   visible to the suite, the second is the regression test for this bug and
+   must hold even while the fake is still permissive.
+3. **Get the real contract from the real system** — a live probe of the running
+   service or CLI and its own error message — not from memory or the fake's
+   assumptions. Quote the refusal in the fake so the next reader sees where the
+   bound came from.
+4. If the gap cannot be tested (an environment or config fault), say so plainly
+   and reproduce the symptom through the real path before changing anything.
+
+Anti-pattern: fixing the bug, then editing the mock or the test to pass, and
+presenting the red obtained by tightening the mock as the regression test — the
+suite would have been green against the buggy code it was meant to catch.
+
 ## Gate 2 — refactor: green first, and covered
 
 1. **Run the whole suite. It must be green before you start.** Red anywhere

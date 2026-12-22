@@ -121,6 +121,10 @@ Two traps that bite silently: the system `node` may be older than what a tool un
 bundle, which reads as "the service is broken"), and `~/.local/bin` may be missing from the
 default unit PATH.
 
+**Hermes's bundled runtimes are versioned and old directories get pruned — follow them with a user-local wrapper, do not pin them.** A unit whose PATH names `~/.hermes/tools/node-<version>-linux-x64/bin` and/or a `~/.local/bin/node` symlink into it breaks silently when Hermes installs a newer Node and prunes the old directory: resolution falls through to `/usr/bin/node` (on Ubuntu 24.04 Node 18, which lacks `node:module.enableCompileCache` that Pi's bundle imports), and every dispatched review dies in seconds with an empty trace and that SyntaxError in its `.err`. Do not repoint the version pin after each Hermes update; install user-local wrappers at `~/.local/bin/node`, `npm` and `npx` (no sudo, no root-owned wrapper executing binaries from a writable home) that resolve the newest `$HOME/.hermes/tools/node-*/bin` at invocation (`ls -d ... | sort -V | tail -1`). `node` falls back to `/usr/bin/node`; `npm`/`npx` guards must check `[ -n "$d" ] && [ -x "$d/node" ] && [ -e "$d/npm" ]` before execing the bundled script, then fall back to a distro binary if present or exit 127 with a clear message. Keep any versioned Node directory out of the unit's `Environment=PATH=`; make `~/.local/bin` first and keep bun, `/usr/local/bin`, `/usr/bin` behind it. If a unit PATH edit happens, run `systemctl --user daemon-reload` before restarting; verify through the unit's PATH with `env -i HOME=/home/<user> PATH="…" sh -c 'command -v node; node --version; pi --version'`. Unit tests should assert the unit PATH contains no `node-<version>` entry and resolves `node` to `~/.local/bin/node`; wrapper tests should use a temp `HOME` to prove newest-version selection, npm/npx dispatch, and clear failure without tools. Avoid installing the wrapper in `/usr/local/bin`: a root-owned system path would run binaries from a user-writable home, and under root `$HOME=/root` it would silently fall back to Node 18.
+
+**Capture host-level setup in the team repo, not in memory.** New-VPS and move-host steps belong in `Socially-Free/hermes-agent` (on branch `docs/vps-host-setup` until merged): `docs/runbooks/vps-host-setup.md` is the rebuild/move runbook, and `scripts/install-node-wrappers` links the canonical wrappers from the `auto-pr-review` checkout into `~/.local/bin` and verifies Node ≥ 22, npm, npx and Pi under the clean service PATH. Run that script when rebuilding or moving the VPS, and update the runbook and script in the same change whenever a host-level rule like the Node-wrapper setup changes — a live-box fix that exists only in a shell history will be missed on the next install.
+
 **Enumerate every external command the service runs, and every one its children run.** Work the
 service performs on its own behalf — cloning, installing dependencies, calling a forge CLI — runs
 under the unit's `PATH` too, and a missing package manager there is the silent kind: installer
@@ -258,7 +262,10 @@ drop-ins of <unit> changed on disk. Run 'systemctl --user daemon-reload' to relo
 warning only) and starts the process with the **old** `Environment=`/`ExecStart=`. Run
 `systemctl --user daemon-reload` before the restart, then confirm the new process really got the
 change by reading `/proc/<MainPID>/environ` and resolving a newly added command through that
-`PATH` — never trust the unit file's contents as proof the running process has them.
+`PATH` — never trust the unit file's contents as proof the running process has them. Equally,
+editing `~/.config/systemd/user/<unit>` through that symlink edits the repo's main checkout
+working tree: make the change in a feature worktree, copy it into place for the live reload, and
+restore or pull the merged copy into main so the checkout is not left dirty.
 
 **Prove the crash path with a kill, and read back the settings systemd actually loaded.**
 `systemctl --user kill -s KILL <unit>`, then check `systemctl --user show -p MainPID -p NRestarts`

@@ -86,6 +86,14 @@ fast-forward the parent clone — `git -C <clone> pull --ff-only <remote> <defau
 now-merged local branch. A clone left on the pre-merge commit is the stale base the next session
 cuts from, and an abandoned `.worktrees/<slug>` makes the next `git branch -d` ambiguous.
 
+**Pruning a backlog of merged worktrees and branches in one pass:** for each linked worktree,
+require both a clean `git status --porcelain` and `git merge-base --is-ancestor refs/heads/<branch>
+origin/<default>` before touching it; remove with `git worktree remove` (no `--force`), then
+`git branch -d <branch>`, and `git worktree prune` at the end. Leave any dirty or unmerged worktree
+alone and report it, and skip branches the operator asked to keep (a dormant spike branch can be
+fully merged and still wanted). Branches with deleted remotes show as `gone` in `git branch -vv` —
+a gone upstream is not proof of a merge; the ancestor check is.
+
 **When the clone refuses to fast-forward because a merged file is dirty, the edits are work, not
 litter**: export them (`git diff > /tmp/edits.diff`), apply that diff onto `origin/<default>` in a
 scratch worktree with `git apply --3way` (clean means they never conflicted with the merge), commit
