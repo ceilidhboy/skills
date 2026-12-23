@@ -141,7 +141,25 @@ else
 fi
 ```
 
-Hold `REVIEW_IS_SELF`, `PR_HEAD`, `PR_BASE`, `PR_TITLE` and `PR_HEAD_SHA` for the rest of the workflow. `PR_HEAD_SHA` is
+**Count the review round in the same breath.** Every review states its own number in the
+pull request's sequence — `Review 1` for the first review of a pull request, `Review 2` for the
+next, and so on — at the very top of the report and again as the last line of the Bottom line
+block (step 6). The number is the reviews this reviewer has already posted on the pull request,
+plus one: prior reviews carrying the queue's `<!-- pr-review:<sha> -->` marker (posted by the
+queue's GitHub App, whichever account appears as the author) and, in present mode, the posting
+user's own earlier reviews (`VIEWER`). A new head is a new round; the queue edits a review at the
+same head in place, so a re-post of the same head keeps its number.
+
+```bash
+REPO='<owner/repo>'; NUMBER='<number>'
+VIEWER="$(gh api user --jq .login 2>/dev/null || true)"
+case "$VIEWER" in ''|*[!A-Za-z0-9-]*) VIEWER="" ;; esac   # an installation token's 403 body is not a login
+PRIOR="$(gh api "repos/$REPO/pulls/$NUMBER/reviews?per_page=100" --jq "[.[] | select(.state != \"PENDING\") | select(((.body // \"\") | test(\"<!--\\\\s*pr-review:\")) or (\"$VIEWER\" != \"\" and .user.login == \"$VIEWER\"))] | length")"
+REVIEW_NUMBER=$((PRIOR + 1))
+echo "REVIEW_NUMBER=$REVIEW_NUMBER (prior reviews by this reviewer: $PRIOR)"
+```
+
+Hold `REVIEW_IS_SELF`, `REVIEW_NUMBER`, `PR_HEAD`, `PR_BASE`, `PR_TITLE` and `PR_HEAD_SHA` for the rest of the workflow. `PR_HEAD_SHA` is
 the head **this review was asked to review**: the sha the caller recorded when it named one — a queue
 claims an entry at a head, and that head is what the review is for — and `headRefOid` when it named
 none. Substituting the current tip for a recorded sha would review a commit nobody asked about, so a
@@ -440,7 +458,7 @@ The default is to fix the conflict, in both modes. A branch that conflicts with 
    ```json
    {"base": "master", "head_sha": "<PR_HEAD_SHA>", "files": ["path/to/file"], "reason": "why it was left unresolved"}
    ```
-3. **The conflict is a finding of this review, not an error of the process.** Write the report (step 9) — a short one is right: a red Bottom line and one 🔴 finding that names the base, the conflicted files and the reason the resolution was left to the author, asking them to merge `<PR_BASE>` so the review can run on the result. Append the record line (step 9.6) at the PR's own head sha and deliver it like any other review — present mode posts it at step 13, while post mode leaves the report and record line for the queue. Do not write `preflight.json`, and do not stop silently: no review of the merged tree ran, and the review body must say exactly that.
+3. **The conflict is a finding of this review, not an error of the process.** Write the report (step 9) — a short one is right: the `**Review N**` line and legend it carries like any report, a red Bottom line and one 🔴 finding that names the base, the conflicted files and the reason the resolution was left to the author, asking them to merge `<PR_BASE>` so the review can run on the result. Append the record line (step 9.6) at the PR's own head sha and deliver it like any other review — present mode posts it at step 13, while post mode leaves the report and record line for the queue. Do not write `preflight.json`, and do not stop silently: no review of the merged tree ran, and the review body must say exactly that.
 
 ### 2b. Build production assets (before the pipeline)
 
@@ -835,7 +853,7 @@ Merge the two reports into one structured document:
 7. **Tests to add** — the tests the production-code findings call for, red-first where the code is currently wrong
 8. **Most actionable before merge** — your own prioritised list
 
-**Glyph vocabulary — one meaning each.** `🔴` blocker, `🟡` warning, `❔` minor, for findings that are still open; `✅` for fixed this round or verified correct, with the severity dropped; `⚠️` for reversal notes only; `🟢` is never a finding marker — it appears only in the Bottom line verdict, where green means "no problem, go". The red X is reserved for follow-up reviews and means *you were asked for this and did not fix it*: write it after the severity of a previously-requested item that is still open (`🔴❌`, `🟡❌`, `❔❌`), never on a new finding and never in an initial review. Open the report with the legend on one line so the code is self-describing, and name the three buckets beside it — `Inline fix`, `Issue`, `Decision` (step 10). **The line under the legend is the baseline line** — the commands that actually ran and what each exited with (step 2.5) — because a reader who cannot see which scripts ran cannot tell "green" from "never checked". Findings carry their bucket as a bracketed tag after the severity glyph, e.g. `❔ [Inline fix] …`, and the buckets are presented as separate groups in step 10's order, never interleaved. The bucket labels are words rather than glyphs, so the glyph vocabulary above stays one-meaning-each.
+**Glyph vocabulary — one meaning each.** `🔴` blocker, `🟡` warning, `❔` minor, for findings that are still open; `✅` for fixed this round or verified correct, with the severity dropped; `⚠️` for reversal notes only; `🟢` is never a finding marker — it appears only in the Bottom line verdict, where green means "no problem, go". The red X is reserved for follow-up reviews and means *you were asked for this and did not fix it*: write it after the severity of a previously-requested item that is still open (`🔴❌`, `🟡❌`, `❔❌`), never on a new finding and never in an initial review. Open the report with the review number on its own line — `**Review 3**`, from `REVIEW_NUMBER` (step 1.5) — as the very first thing the review states, then the legend on the next line so the code is self-describing, and name the three buckets beside it — `Inline fix`, `Issue`, `Decision` (step 10). **The line under the legend is the baseline line** — the commands that actually ran and what each exited with (step 2.5) — because a reader who cannot see which scripts ran cannot tell "green" from "never checked". Findings carry their bucket as a bracketed tag after the severity glyph, e.g. `❔ [Inline fix] …`, and the buckets are presented as separate groups in step 10's order, never interleaved. The bucket labels are words rather than glyphs, so the glyph vocabulary above stays one-meaning-each.
 
 **Never write a bare number for a GitHub artefact.** Issues and pull requests share one numbering sequence per repository, so `#221` is ambiguous by construction and a reader cannot resolve it. Write `PR #221` or `issue #223` everywhere — headings, tables, prose, and anything that will be posted (review bodies, PR comments, issue bodies, commit messages). The prefix is required even when the surrounding context seems to make it obvious, because these lines are usually skimmed in isolation.
 
@@ -854,7 +872,7 @@ Append a **"What's Correct"** appendix collecting every confirmed-correct item i
 - 🔴 **DO NOT APPROVE** — one or more 🔴 blockers
 - 🟢 **NO BLOCKERS** — the same clean finding, on a pull request the reviewer authored (`REVIEW_IS_SELF=1`): nobody may approve their own pull request, so the green line says what the check found and leaves the merge to another reviewer
 
-Format (exactly one line plus a one-sentence reason):
+Format (exactly one line plus a one-sentence reason, and the review number as the closing line):
 
 ```markdown
 ---
@@ -864,7 +882,11 @@ Format (exactly one line plus a one-sentence reason):
 🟢 **APPROVE** — no blockers, no warnings and no minor findings.
 
 Reason: [one sentence — the single most important factor behind the verdict]
+
+**Review 3**
 ```
+
+**The Bottom line block closes with the same `**Review N**` that opens the report** (step 1.5's `REVIEW_NUMBER`), so a reader who skips straight to the verdict still sees which round it is.
 
 **When `REVIEW_IS_SELF=1` the green verdict reads `NO BLOCKERS`, never `APPROVE`.** The report is going out as a comment review and cannot carry a verdict, so the word `APPROVE` would claim a permission GitHub refuses — and it is the word a watcher, a merge bot or a hurried reader greps for. The finding is unchanged; only the claim is:
 
@@ -876,6 +898,8 @@ Reason: [one sentence — the single most important factor behind the verdict]
 🟢 **NO BLOCKERS** — no blockers, no warnings and no minor findings. Not an approval: nobody may approve their own pull request, so the merge needs another reviewer.
 
 Reason: [one sentence — the single most important factor behind the verdict]
+
+**Review 3**
 ```
 
 The yellow and red verdicts keep their wording in both cases: they advise *against* a merge, and advice is exactly what a comment review can give.
