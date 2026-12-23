@@ -144,11 +144,14 @@ fi
 **Count the review round in the same breath.** Every review states its own number in the
 pull request's sequence — `Review 1` for the first review of a pull request, `Review 2` for the
 next, and so on — at the very top of the report and again as the last line of the Bottom line
-block (step 6). The number is the reviews this reviewer has already posted on the pull request,
-plus one: prior reviews carrying the queue's `<!-- pr-review:<sha> -->` marker (posted by the
-queue's GitHub App, whichever account appears as the author) and, in present mode, the posting
-user's own earlier reviews (`VIEWER`). A new head is a new round; the queue edits a review at the
-same head in place, so a re-post of the same head keeps its number.
+block (step 6). **If the caller named the review number, it is authoritative and nothing is
+counted:** a queue dispatch says `This is review N of the pull request`, and that N is
+`REVIEW_NUMBER` — do not run the block below and do not recompute it. Otherwise (present mode,
+or a caller that named none) the number is the reviews this reviewer has already posted on the
+pull request, plus one: prior reviews carrying the queue's `<!-- pr-review:<sha> -->` marker
+(posted by the queue's GitHub App, whichever account appears as the author) and, in present
+mode, the posting user's own earlier reviews (`VIEWER`). A new head is a new round; the queue
+edits a review at the same head in place, so a re-post of the same head keeps its number.
 
 ```bash
 REPO='<owner/repo>'; NUMBER='<number>'
@@ -159,7 +162,11 @@ REVIEW_NUMBER=$((PRIOR + 1))
 echo "REVIEW_NUMBER=$REVIEW_NUMBER (prior reviews by this reviewer: $PRIOR)"
 ```
 
-**Run this block and use the number it prints.** Do not hand-count the reviews from the history you fetched in step 3, and do not report `PRIOR` as the review number: two runs that skipped the block wrote the prior count (`Review 2` with two reviews already posted, `Review 3` with three) — an off-by-one is the one mistake this line exists to prevent. A review of a pull request with no prior reviews is `Review 1`.
+**Run this block only when the caller named no review number, and use the number it prints.**
+Do not hand-count the reviews from the history you fetched in step 3, and do not report `PRIOR`
+as the review number: two runs that skipped the block wrote the prior count (`Review 2` with two
+reviews already posted, `Review 3` with three) — an off-by-one is the one mistake this line
+exists to prevent. A review of a pull request with no prior reviews is `Review 1`.
 
 Hold `REVIEW_IS_SELF`, `REVIEW_NUMBER`, `PR_HEAD`, `PR_BASE`, `PR_TITLE` and `PR_HEAD_SHA` for the rest of the workflow. `PR_HEAD_SHA` is
 the head **this review was asked to review**: the sha the caller recorded when it named one — a queue
@@ -855,7 +862,7 @@ Merge the two reports into one structured document:
 7. **Tests to add** — the tests the production-code findings call for, red-first where the code is currently wrong
 8. **Most actionable before merge** — your own prioritised list
 
-**Glyph vocabulary — one meaning each.** `🔴` blocker, `🟡` warning, `❔` minor, for findings that are still open; `✅` for fixed this round or verified correct, with the severity dropped; `⚠️` for reversal notes only; `🟢` is never a finding marker — it appears only in the Bottom line verdict, where green means "no problem, go". The red X is reserved for follow-up reviews and means *you were asked for this and did not fix it*: write it after the severity of a previously-requested item that is still open (`🔴❌`, `🟡❌`, `❔❌`), never on a new finding and never in an initial review. Open the report with the review number on its own line — `**Review N**`, where N is the `REVIEW_NUMBER` the step 1.5 block printed (run that block; never hand-count) — as the very first thing the review states, then the legend on the next line so the code is self-describing, and name the three buckets beside it — `Inline fix`, `Issue`, `Decision` (step 10). **The line under the legend is the baseline line** — the commands that actually ran and what each exited with (step 2.5) — because a reader who cannot see which scripts ran cannot tell "green" from "never checked". Findings carry their bucket as a bracketed tag after the severity glyph, e.g. `❔ [Inline fix] …`, and the buckets are presented as separate groups in step 10's order, never interleaved. The bucket labels are words rather than glyphs, so the glyph vocabulary above stays one-meaning-each.
+**Glyph vocabulary — one meaning each.** `🔴` blocker, `🟡` warning, `❔` minor, for findings that are still open; `✅` for fixed this round or verified correct, with the severity dropped; `⚠️` for reversal notes only; `🟢` is never a finding marker — it appears only in the Bottom line verdict, where green means "no problem, go". The red X is reserved for follow-up reviews and means *you were asked for this and did not fix it*: write it after the severity of a previously-requested item that is still open (`🔴❌`, `🟡❌`, `❔❌`), never on a new finding and never in an initial review. Open the report with the review number on its own line — `**Review N**`, where N is `REVIEW_NUMBER`: the number the prompt named, or, when it named none, the number the step 1.5 block printed (never hand-count) — as the very first thing the review states, then the legend on the next line so the code is self-describing, and name the three buckets beside it — `Inline fix`, `Issue`, `Decision` (step 10). **The line under the legend is the baseline line** — the commands that actually ran and what each exited with (step 2.5) — because a reader who cannot see which scripts ran cannot tell "green" from "never checked". Findings carry their bucket as a bracketed tag after the severity glyph, e.g. `❔ [Inline fix] …`, and the buckets are presented as separate groups in step 10's order, never interleaved. The bucket labels are words rather than glyphs, so the glyph vocabulary above stays one-meaning-each.
 
 **Never write a bare number for a GitHub artefact.** Issues and pull requests share one numbering sequence per repository, so `#221` is ambiguous by construction and a reader cannot resolve it. Write `PR #221` or `issue #223` everywhere — headings, tables, prose, and anything that will be posted (review bodies, PR comments, issue bodies, commit messages). The prefix is required even when the surrounding context seems to make it obvious, because these lines are usually skimmed in isolation.
 
