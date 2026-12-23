@@ -934,6 +934,12 @@ Write the sanitised report into that file — it is already mode 600, and trunca
 the mode, so the report never exists readable by another account even for a moment. The file lives in
 the review workspace and survives for follow-up questions.
 
+**Write the file with the Bash tool, not a file-writing tool.** The report lives outside the worktree,
+under `${XDG_RUNTIME_DIR}`, and a Claude Code dispatch is granted Bash, Read, Task, Glob, Grep and Skill
+only — a Write-tool call is refused. Write the body with a heredoc (`cat > "$REPORT_FILE" <<'EOF'` …
+`EOF`), and if a file-writing tool is ever refused, fall back to Bash and carry on: a review that stops
+with its report in the reply text instead of in `report.md` fails the run and costs a second full review.
+
 **The report carries its own timing table, immediately above the Bottom line.** Put this section
 between the "What's Correct" appendix and the `---` that introduces `## Bottom line`, in both modes
 and in every report — a manual review gets the same timings as an automated one:
