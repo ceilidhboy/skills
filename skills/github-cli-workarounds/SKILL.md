@@ -172,6 +172,14 @@ gh api graphql -f query='
   web token could not be decoded (HTTP 401)` even though the token is valid. To learn which bot the
   token acts as, ask GraphQL: `gh api graphql -f query='{viewer{login}}' --jq '.data.viewer.login'`
   (for example `agent-higgs[bot]`). That login is what the service's comments are authored under.
+- **`gh api user` fails under an installation token, and its 403 body lands on stdout.**
+  `gh api user --jq .login 2>/dev/null || true` prints `{"message":"Resource not accessible by
+  integration",…}` — gh emits the error body before exiting non-zero and does not apply `--jq`
+  to it — so a shell variable captured that way holds the JSON object, not a login, and any jq
+  expression or identity comparison built from it silently breaks or matches nothing. Use the
+  GraphQL `{viewer{login}}` query above to identify an App; when a script must tolerate both a
+  user login and an installation token, validate first:
+  `case "$VIEWER" in ''|*[!A-Za-z0-9-]*) VIEWER="" ;; esac`.
 
 ## Reading paginated API lists, and distinguishing reviews from comments
 
@@ -181,6 +189,12 @@ gh api graphql -f query='
   matches nothing. Flatten first (`add // [] | .[] | select(...)` or `.[][]`). Without `--slurp`,
   `--paginate` emits one JSON document per page back-to-back, which is not one valid JSON value —
   pipe through `jq -s` before filtering.
+- **`--slurp` is refused together with `--jq`** (`the --slurp option is not supported with --jq or
+  --template`): either keep `--jq` and drop the pagination flags (a `per_page=100` page is enough
+  for review lists), or run `--paginate --slurp` bare and pipe into `jq`. And `--jq` takes the
+  whole program as one argument — `--jq --arg viewer "$VIEWER" '…'` is read as the program `--arg`
+  and fails with `accepts 1 arg(s), received 4`; interpolate shell values into the single quoted
+  program string instead.
 - **A PR review is not an issue comment.** Review bodies live at
   `repos/<owner>/<repo>/pulls/<n>/reviews` (create `POST`, update body only `PUT .../reviews/<id>`),
   not at `issues/<n>/comments`; list comments with the issue-comments endpoint when looking for the
